@@ -1,9 +1,12 @@
 # Testing
 
-Static checks (the lint warnings about unqualified access and `QObject` members are the baseline):
+Static checks and the helper test (the lint warnings about unqualified access and `QObject`
+members are the baseline). `tests/wg-helper-test.sh` runs `wg-helper.sh up` against a fake
+`nmcli` that only logs its calls, so it never touches the network:
 
 ```bash
 sh -n wg-helper.sh
+sh tests/wg-helper-test.sh
 /usr/lib/qt6/bin/qmllint -I ~/.local/share/qml-imports -I /usr/lib/qt6/qml Panel.qml
 ```
 

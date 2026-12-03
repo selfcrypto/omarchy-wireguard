@@ -14,7 +14,11 @@
 #                             NetworkManager: [{name, active, iface, host, since}]
 #   stats IFACE               rx and tx byte counters of a kernel interface
 #   ip                        the exit IPv4 address, or nothing
-#   up NAME [OTHER...]        bring OTHERs down, then NAME up (undone on failure)
+#   up NAME [OTHER...]        bring OTHERs down, then NAME up. If NAME fails it
+#                             is taken down and the OTHERs that went down are
+#                             brought up again. Exit 0 NAME up, 1 failed with
+#                             nothing taken down, 3 failed and every OTHER
+#                             restored, 4 failed and some OTHER not restored
 #   down NAME...              bring every NAME down
 #   notify URGENCY BODY       desktop toast
 #   notify-connect LEAD [IP]  connect toast that reports the exit IP and flags
@@ -129,12 +133,26 @@ cmd_up() {
   [ $# -ge 1 ] && [ $# -le "$MAX_PROFILES" ] || exit 65
   for x in "$@"; do valid_name "$x" || exit 65; done
   target=$1; shift
-  for x in "$@"; do nmcli -w "$NM_DOWN_WAIT" connection down "$x" >/dev/null 2>&1; done
+  # Each OTHER that really went down is appended to "$@", then the original
+  # list is shifted off: "$@" ends up holding exactly those, in order, each
+  # still one argv word. The for list is expanded once, before the loop.
+  n=$#
+  for x in "$@"; do
+    nmcli -w "$NM_DOWN_WAIT" connection down "$x" >/dev/null 2>&1 && set -- "$@" "$x"
+  done
+  shift "$n"
   nmcli -w "$NM_UP_WAIT" connection up "$target" >/dev/null 2>&1 && exit 0
   # Take a failed activation back down so NetworkManager does not keep
   # retrying what the user just watched fail.
   nmcli -w "$NM_DOWN_WAIT" connection down "$target" >/dev/null 2>&1
-  exit 1
+  [ $# -gt 0 ] || exit 1
+  # Then bring back what this call took down, so a failed switch does not
+  # leave traffic on the ordinary route.
+  rc=3
+  for x in "$@"; do
+    nmcli -w "$NM_UP_WAIT" connection up "$x" >/dev/null 2>&1 || rc=4
+  done
+  exit "$rc"
 }
 
 cmd_down() {

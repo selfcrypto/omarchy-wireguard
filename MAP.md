@@ -8,7 +8,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | What | Where | Also moves |
 |---|---|---|
 | How tunnels are found | `wg-helper.sh` (`list`), `Panel.qml` (`statusProc`, `refresh`) | README "How it runs things" |
-| Connecting, switching, disconnecting | `Panel.qml` (`connectTo`, `disconnectFrom`, `disconnectAll`), `wg-helper.sh` (`up`, `down`) | |
+| Connecting, switching, disconnecting | `Panel.qml` (`connectTo`, `disconnectFrom`, `disconnectAll`), `wg-helper.sh` (`up`, `down`) | `tests/wg-helper-test.sh` |
 | The default tunnel | `Panel.qml` (`defaultTunnel`, `setDefault`) | README "Configuration" |
 | Traffic rates and the graph | `Panel.qml` (`trafficProc`, `rxHistory`, `TrafficGraph`), `wg-helper.sh` (`stats`) | |
 | The exit IP check | `Panel.qml` (`checkIp`, `ipProc`, `ipVerified`, `ipMismatch`), `wg-helper.sh` (`ip`) | README "Requirements and dependencies" |
@@ -26,5 +26,6 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | `Panel.qml` | The widget: state from NetworkManager, panel, traffic graph, exit IP, toasts, IPC |
 | `AccentSwitch.qml` | On/off switch of the hero: stock size, accent track when on |
 | `wg-helper.sh` | One supervised process per operation; validates and clips everything it prints |
+| `tests/wg-helper-test.sh` | `wg-helper.sh up` against a fake `nmcli`: exit codes and the exact nmcli calls |
 | `manifest.json` | Plugin id, version, settings schema, marketplace descriptions |
 | `preview.png` | Marketplace image, 1920×960, from a screenshot of the panel with sample data |

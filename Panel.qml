@@ -200,11 +200,18 @@ Panel {
   // Detached (Util.execArgv: argv only, no shell re-tokenising) so a slow exit-IP
   // lookup never holds the panel and back-to-back actions never lose a toast;
   // still under its own `timeout`, so the lookup cannot outlive its deadline.
-  function notifyOutcome(action, ok) {
+  // `code` is the helper's exit code, -1 when it did not exit normally. A
+  // failed switch exits 3 when the tunnels it took down are back up and 4
+  // when one of them is not.
+  function notifyOutcome(action, ok, code) {
     if (!notifications || !action) return
     if (action.kind === "connect") {
       if (!ok) {
-        Util.execArgv(supervised(5, ["notify", "critical", label(action.name) + " failed to come up, left disconnected"]))
+        var others = action.others || []
+        var body = label(action.name) + " failed to come up, left disconnected"
+        if (code === 3 && others.length) body = label(action.name) + " failed to come up, back on " + labels(others)
+        else if (code === 4 && others.length) body = label(action.name) + " failed to come up and " + labels(others) + " could not be restored, disconnected"
+        Util.execArgv(supervised(5, ["notify", "critical", body]))
         return
       }
       var lead = (action.switched ? "Switched to " : "Connected to ") + label(action.name)
@@ -224,9 +231,10 @@ Panel {
     var others = []
     if (exclusive) for (var i = 0; i < activeNames.length; i++) if (activeNames[i] !== name) others.push(activeNames[i])
     // Others down (10 s each), target up (20 s), a failed target down again
-    // (10 s): the deadline covers the worst case of the exclusive switch.
-    runAction(supervised(30 + 10 * (others.length + 1), ["up", name].concat(others)),
-      { kind: "connect", name: name, switched: others.length > 0 })
+    // (10 s), the others up again (20 s each), plus 10 s of margin: the
+    // deadline covers the worst case of a failed exclusive switch.
+    runAction(supervised(40 + 30 * others.length, ["up", name].concat(others)),
+      { kind: "connect", name: name, switched: others.length > 0, others: others })
   }
 
   function disconnectFrom(name) {
@@ -348,7 +356,7 @@ Panel {
       var action = root.pendingAction
       root.pendingAction = null
       root.refresh()
-      root.notifyOutcome(action, exitCode === 0 && exitStatus === 0)
+      root.notifyOutcome(action, exitCode === 0 && exitStatus === 0, exitStatus === 0 ? exitCode : -1)
     }
   }
 

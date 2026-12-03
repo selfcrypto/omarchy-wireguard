@@ -115,7 +115,8 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
 - Deadlines: each operation has a wall-clock limit that covers its whole
   process group (`timeout` runs the helper as a group leader and signals the
   group, then kills it). Discovery 10 s, byte counters 5 s, exit IP 10 s, a
-  switch 40 s plus 10 s per extra tunnel to bring down, toasts 15 s.
+  switch 40 s plus 30 s per extra tunnel (down, and up again if the switch
+  fails), toasts 15 s.
 - Fixed argv: tunnel names travel as arguments, never inside a script,
   and only names returned by the last discovery are passed on.
 - Bounded, validated output: discovery lists at most 32 profiles, clips

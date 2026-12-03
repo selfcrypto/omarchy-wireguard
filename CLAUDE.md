@@ -15,6 +15,7 @@ index). Procedures: `docs/runbooks/`. Reader-facing: `README.md`.
 |---|---|
 | `Panel.qml` | Bar icon, panel, state, IPC |
 | `wg-helper.sh` | Every external command (nmcli, /sys counters, curl, notify-send), supervised and bounded |
+| `tests/wg-helper-test.sh` | Helper test with a fake `nmcli`; never touches the network |
 | `manifest.json`, `preview.png`, `README.md` | What the marketplace shows |
 
 ## Where things run
@@ -35,11 +36,22 @@ index). Procedures: `docs/runbooks/`. Reader-facing: `README.md`.
 - No em dashes and no filler in code, docs, manifest, commits or issues.
 - Nothing is pushed, tagged or filed on the marketplace without asking first.
 
+## Code navigation
+
+Language servers: `qmlls-lsp` (from `[tooling]` in `repo-docs.toml`).
+
+- Symbols are found with the LSP tool, not grep: `workspaceSymbol` to find one; `goToDefinition`,
+  `findReferences` and `incomingCalls` before changing a function's name, signature or behaviour.
+- grep is for what is not a symbol (strings, comments, docs, config) and as a cross-check.
+- A rename goes reference by reference from `findReferences`, never as a text replacement over files.
+- "No LSP server available" is reported and fixed before going on (`claude-lsp-check` tests every
+  server), never worked around with grep.
+
 ## Session protocol
 
 1. Read this file and `docs/status.md`. Open `MAP.md` before grepping; grep `SYMBOLS.md` for a name.
 2. Work on a branch in this repo, never in the installed copy.
-3. Verify: `qmllint` on `Panel.qml`, `sh -n wg-helper.sh`, then the live check in `docs/runbooks/testing.md`.
+3. Verify: `qmllint` on `Panel.qml`, `sh -n wg-helper.sh`, `sh tests/wg-helper-test.sh`, then the live check in `docs/runbooks/testing.md`.
 4. Release as in `docs/runbooks/release.md`: version in `manifest.json`, tag, `[Verify]` issue.
 
 After any change, before the work is called done:

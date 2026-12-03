@@ -18,6 +18,7 @@ Titles are never changed once cited from another file.
 
 - `Every external command through wg-helper.sh` · `CLAUDE.md`
 - `Panel design shared with Power Saving` · `CLAUDE.md`
+- `Failed switch restores the previous tunnels` · `docs/status.md`
 
 ## 2026-08-31 · Tunnels are discovered, not configured
 **Decision.** Every WireGuard profile NetworkManager knows is listed; the plugin stores only the default tunnel's name.
@@ -58,3 +59,8 @@ Titles are never changed once cited from another file.
 **Decision.** For the accent switch, `preview.png` keeps the earlier capture and only its on switches were redrawn in place (accent `#7aa2f7` track, `#1a1b26` knob, the capture's Tokyo Night colors, same size and position).
 **Why.** Nothing else in the panel changed, and a new capture needs the old theme and the demo state again.
 **Alternative rejected.** A full recapture: same picture, at the cost of a theme switch and demo setup on Kike's desktop.
+
+## 2026-12-03 · Failed switch restores the previous tunnels
+**Decision.** `wg-helper.sh up NAME OTHER...` still brings the OTHERs down before NAME up. When NAME fails it is taken down and every OTHER whose down succeeded is brought up again, in order. Exit 1: failed with nothing taken down. Exit 3: failed, every OTHER back up. Exit 4: failed, at least one OTHER not back. The connect toast names the restored tunnels (3) or the ones that could not be restored (4); the `connectTo` deadline grows by 20 s per OTHER for the restore.
+**Why.** A marketplace reviewer of 1.3.1 (#15658) found that a failed exclusive switch left the previous tunnel down, so traffic went out over the ordinary route.
+**Alternative rejected.** Make-before-break (NAME up first, OTHERs down after): two profiles can share an interface name and then cannot be up together, so the switch would fail where it works today.
