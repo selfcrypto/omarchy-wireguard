@@ -8,18 +8,17 @@ Budget 15 KB.
 | Thing | State |
 |---|---|
 | Released | 1.3.0 (`a7e1b5e`), verified on the marketplace (#12623, approved 2026-10-26) |
-| In review | 1.3.1 (`47e66a9`), `[Verify]` #15658 open since 2026-11-22. A reviewer found that a failed exclusive switch leaves the previous tunnel down |
-| Fix | Branch `fix/restore-on-failed-switch`, not pushed: a failed switch brings the previous tunnels back (decision "Failed switch restores the previous tunnels"), `tests/wg-helper-test.sh` |
-| `main` on GitHub | 1.3.1, tag `v1.3.1` |
+| In review | 1.3.2 (tag `v1.3.2`), `[Verify]` #15658 open since 2026-11-22 and retargeted from 1.3.1 on 2026-12-03, after a reviewer found that a failed exclusive switch left the previous tunnel down |
+| `main` on GitHub | 1.3.2, tag `v1.3.2` |
 | Installed copy | 1.3.0 plus the 1.3.1 working files (`AccentSwitch.qml`, `Panel.qml`) copied in; `omarchy plugin update` after approval |
 
 ## Pending
 
-- Live check of the fix in the shell (`docs/runbooks/testing.md`), with Kike's permission: it changes routing.
-- Version bump to 1.3.2 in `manifest.json`, merge, tag, push.
-- Retarget `[Verify]` #15658 to the 1.3.2 commit and reply to the reviewer.
+- Approval of `[Verify]` #15658, then `omarchy plugin update io.github.selfcrypto.wireguard`. Push nothing while it is open.
 
 ## Done
+
+- **2026-12-03.** Live check of the fix with a profile that cannot activate: failed switch back on the previous tunnel, plain failure left disconnected, toasts correct. Codex review (Sol, medium): the toast for a partial restore of several tunnels no longer claims a full disconnection.
 
 - **2026-12-03.** Failed exclusive switch restores the tunnels it took down (helper exit 3 or 4,
   toast names them); first helper test, `tests/wg-helper-test.sh`. On the branch only.

@@ -23,7 +23,7 @@ On/off switch with the size and off look of the shell's ToggleSwitch and an
 - property knobInset L31
 - property pad L32
 
-## Panel.qml (908 lines)
+## Panel.qml (909 lines)
 WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - property tunnels L45: Straight from NetworkManager: [{ name, active, iface, host, since }].
 - property discovered L46
@@ -84,15 +84,15 @@ WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - function isIpLiteral L190: Canonical IPv4 only: four octets 0-255, no leading zeros.
 - function expectedHostFor L194: profile's endpoint is a hostname, which the panel does not verify either.
 - function notifyOutcome L206: when one of them is not.
-- function connectTo L229: came out of the last discovery are ever passed on.
-- function disconnectFrom L240
-- function disconnectAll L245
-- function togglePower L251
-- function setDefault L256: flips `defaultTunnel`, so there is no local state to keep in sync.
-- function tunnelsJson L265: the hard ceiling is there so no reply can grow past it regardless.
-- function clipIpc L268
-- component KeyCap L433: A key as printed on the keyboard, for the keys the panel answers to.
-- component TrafficGraph L455: a line, both on one scale so their sizes compare.
+- function connectTo L230: came out of the last discovery are ever passed on.
+- function disconnectFrom L241
+- function disconnectAll L246
+- function togglePower L252
+- function setDefault L257: flips `defaultTunnel`, so there is no local state to keep in sync.
+- function tunnelsJson L266: the hard ceiling is there so no reply can grow past it regardless.
+- function clipIpc L269
+- component KeyCap L434: A key as printed on the keyboard, for the keys the panel answers to.
+- component TrafficGraph L456: a line, both on one scale so their sizes compare.
 
 ## tests/wg-helper-test.sh (95 lines)
 Tests for `wg-helper.sh up`. A fake nmcli goes first on PATH: it logs its

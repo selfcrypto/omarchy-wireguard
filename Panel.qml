@@ -210,7 +210,8 @@ Panel {
         var others = action.others || []
         var body = label(action.name) + " failed to come up, left disconnected"
         if (code === 3 && others.length) body = label(action.name) + " failed to come up, back on " + labels(others)
-        else if (code === 4 && others.length) body = label(action.name) + " failed to come up and " + labels(others) + " could not be restored, disconnected"
+        else if (code === 4 && others.length === 1) body = label(action.name) + " failed to come up and " + labels(others) + " could not be restored, disconnected"
+        else if (code === 4 && others.length) body = label(action.name) + " failed to come up and not all of " + labels(others) + " could be restored"
         Util.execArgv(supervised(5, ["notify", "critical", body]))
         return
       }
