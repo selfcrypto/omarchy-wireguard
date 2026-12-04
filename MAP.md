@@ -17,8 +17,8 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | Toasts | `Panel.qml` (`notifyOutcome`), `wg-helper.sh` (`notify`, `notify-connect`) | |
 | The panel layout, key caps, footer | `Panel.qml` (`KeyCap`, the `column` under `KeyboardPanel`) | `preview.png` |
 | A panel key | `Panel.qml` (`keyCatcher` `onTextKey`) | README "Usage", footer |
-| An IPC call | `Panel.qml` (`IpcHandler`) | README "IPC" |
-| Limits on names, hosts, replies | `Panel.qml` (`max*` properties), `wg-helper.sh` | |
+| An IPC call | `Panel.qml` (`IpcHandler`; `list` in `tunnelsJson`, `listReply`) | README "IPC", `tests/panel-logic-test.js` |
+| Limits on names, hosts, replies | `Panel.qml` (`max*` properties), `wg-helper.sh` | worst case in the `maxListChars` comment and its test |
 | Marketplace text or version | `manifest.json` | `docs/runbooks/release.md` |
 
 ## Files

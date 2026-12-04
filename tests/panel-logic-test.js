@@ -54,8 +54,9 @@ function bindingSource(name) {
 }
 
 const functions = ["supervised", "isIface", "isHost", "isUuid", "isName", "isIpLiteral", "tunnelByUuid", "nameOf",
-  "resetLiveStats", "connectionChanged", "isCurrent", "sampleTraffic", "takeTraffic", "checkIp", "takeIp", "ipEnded"]
-const bindings = ["maxProfiles", "maxNameChars", "maxIpcChars", "exclusive", "activeUuids", "activeNames",
+  "resetLiveStats", "connectionChanged", "isCurrent", "sampleTraffic", "takeTraffic", "checkIp", "takeIp", "ipEnded",
+  "listReply", "tunnelsJson"]
+const bindings = ["maxProfiles", "maxNameChars", "maxIpcChars", "maxListChars", "exclusive", "activeUuids", "activeNames",
   "activeUuid", "connected", "defaultUuid", "defaultName", "activeInfo", "hostIsIp", "ipVerified", "ipMismatch"]
 
 // The handlers in Panel.qml must call the functions tested here.
@@ -64,6 +65,7 @@ const wiring = [
   "onStreamFinished: root.takeTraffic(text)",
   "onStreamFinished: root.takeIp(text)",
   "onExited: root.ipEnded()",
+  "function list(): string { return root.tunnelsJson() }",
 ]
 
 // Arrays made inside the vm context have another Array prototype, so
@@ -247,6 +249,64 @@ check("traffic: a new interface under the same UUID gives no rate across the two
   p.trafficProc.finish("10\n10\n")
   same(p.rxHistory, [], "no rate from wg0's counters to wg7's")
   assert.equal(p.rxBytes, 10)
+})
+
+// Finding 8 of the 2026-12-04 Codex review.
+function fullSet(nameChar, ifaceChar, since) {
+  const t = []
+  for (let i = 0; i < 32; i++) {
+    t.push({ uuid: "aaaaaaaa-0000-4000-8000-" + String(i).padStart(12, "0"), name: nameChar.repeat(256), active: true,
+      iface: ifaceChar.repeat(15), host: "1".repeat(253), since })
+  }
+  return t
+}
+
+check("IPC list: 32 active profiles with names of 256 quotes parse whole", () => {
+  const p = makePanel({ settings: { exclusive: false } })
+  p.tunnels = fullSet('"', "w", 1700000000)
+  const reply = p.tunnelsJson()
+  const r = JSON.parse(reply)
+  assert.equal(r.truncated, false)
+  assert.equal(r.tunnels.length, 32)
+  assert.equal(r.active.length, 32)
+})
+
+check("IPC list: the worst case the panel accepts fits under maxListChars", () => {
+  // Every field at its limit with the character JSON.stringify expands most:
+  // a lone surrogate (\udXXX, 6 characters) passes isName and isIface.
+  const p = makePanel({ settings: { exclusive: false } })
+  p.tunnels = fullSet("\ud800", "\ud800", 0.0000012345678901234567)
+  for (const t of p.tunnels) {
+    assert.ok(p.isName(t.name) && p.isIface(t.iface) && p.isHost(t.host) && p.isUuid(t.uuid))
+  }
+  p.listFailed = false
+  const reply = p.tunnelsJson()
+  console.log("       worst-case list reply: " + reply.length + " of " + p.maxListChars + " characters")
+  assert.equal(reply.length, 116354, "the worst case in the maxListChars comment of Panel.qml")
+  assert.ok(reply.length <= p.maxListChars)
+  const r = JSON.parse(reply)
+  assert.equal(r.truncated, false)
+  assert.equal(r.tunnels.length, 32)
+})
+
+check("IPC list: past the ceiling, entries are dropped from the end and the reply says so", () => {
+  const p = makePanel()
+  p.tunnels = fullSet("\ud800", "\ud800", 1700000000)
+  for (const limit of [20000, 3000]) {
+    Object.defineProperty(p, "maxListChars", { get: () => limit, configurable: true })
+    const reply = p.tunnelsJson()
+    assert.ok(reply.length <= limit, reply.length + " > " + limit)
+    const r = JSON.parse(reply)
+    assert.equal(r.truncated, true)
+    assert.ok(r.tunnels.length < 32)
+    same(r.activeUuids, r.tunnels.filter((t) => t.active).map((t) => t.uuid))
+    assert.equal(r.active.length, r.activeUuids.length)
+    assert.equal(r.defaultUuid, p.tunnels[0].uuid)
+  }
+})
+
+check("IPC list: the serializer never clips JSON text", () => {
+  assert.ok(!/clipIpc/.test(functionSource("tunnelsJson") + functionSource("listReply")))
 })
 
 console.log(passed + " passed, " + failed + " failed")

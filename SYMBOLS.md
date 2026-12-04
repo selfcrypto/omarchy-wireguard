@@ -23,7 +23,7 @@ On/off switch with the size and off look of the shell's ToggleSwitch and an
 - property knobInset L31
 - property pad L32
 
-## Panel.qml (1026 lines)
+## Panel.qml (1047 lines)
 WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - property tunnels L51: Straight from NetworkManager: [{ uuid, name, active, iface, host, since }].
 - property discovered L52
@@ -33,94 +33,97 @@ WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - property maxLabelChars L61
 - property maxLineChars L62
 - property maxIpcChars L63
-- property helper L65
-- function supervised L67: Every external command: deadline over the whole process group, then KILL.
-- function isIface L71
-- function isHost L72
-- function isUuid L73
-- function isName L74
-- function clip L75
-- function label L76
-- function labels L77
-- property exclusive L78
-- property notifications L79
-- property activeUuids L80
-- property activeNames L85
-- property activeUuid L86
-- property connected L87
-- property defaultUuid L93: switch pointing at nothing; empty or unknown falls back to the first one.
-- property defaultName L100
-- property orderedTunnels L103: are always the one that kicks in.
-- property defaultSaving L109
-- property pendingAction L111: The action in flight, so its toast can report what actually happened.
-- property busy L113
-- property rxBytes L114
-- property txBytes L115
-- property rxRate L116
-- property txRate L117
-- property historyLength L119: Last minute of rates, oldest first, for the traffic graph.
-- property rxHistory L120
-- property txHistory L121
-- property lastSampleMs L122
-- property publicIp L123
-- property ipChecking L124
-- property nowTick L125
-- property connGen L130: moved on, so nothing measured through one route is shown for another.
-- property trafficFor L131
-- property ipFor L132
-- property ipOwed L133
-- property sampleIface L134
-- property foreground L137: Popup colors from the theme; the accent marks a live tunnel.
-- property accent L138
-- property urgent L139
-- property dim L140
-- property fontFamily L141
-- property hoverFill L142
-- property activeInfo L144
-- property connSince L147
-- property hostIsIp L148
-- property ipMismatch L150: The exit IP must be the gateway's address; anything else is wrong.
-- property ipVerified L151
-- property sinceText L152
-- function fmtRate L162
-- function fmtBytes L168
-- function refresh L176
-- function resetLiveStats L178
-- function connectionChanged L190: The active tunnel changed: what was measured belongs to the old route.
-- function isCurrent L198
-- function sampleTraffic L202: samples the current one.
-- function takeTraffic L214: A rate needs both samples from one interface of the current connection.
-- function checkIp L239: `running` true until then).
-- function takeIp L255: The helper prints one canonical IPv4 address or nothing at all.
-- function ipEnded L261
-- function runAction L268
-- function tunnelByUuid L276
-- function nameOf L282
-- function resolveTunnel L286: Returns { uuid } or { error } with the reply for the caller.
-- function isIpLiteral L297: Canonical IPv4 only: four octets 0-255, no leading zeros.
-- function expectedHostFor L301: profile's endpoint is a hostname, which the panel does not verify either.
-- function notifyOutcome L317: the lock (a restore after a deadline, or another panel), so nothing ran.
-- function connectTo L351: came out of the last discovery are ever passed on.
-- function disconnectFrom L367: (8 s): 18 + 15 N in the helper.
-- function disconnectAll L373
-- function togglePower L379
-- function setDefault L385: UUID is stored, so a profile that shares its name stays the default.
-- function tunnelsJson L395: the hard ceiling is there so no reply can grow past it regardless.
-- function clipIpc L399
-- component KeyCap L549: A key as printed on the keyboard, for the keys the panel answers to.
-- component TrafficGraph L571: a line, both on one scale so their sizes compare.
+- property maxListChars L72: tests/panel-logic-test.js; 131,072 leaves room for one more field.
+- property helper L74
+- function supervised L76: Every external command: deadline over the whole process group, then KILL.
+- function isIface L80
+- function isHost L81
+- function isUuid L82
+- function isName L83
+- function clip L84
+- function label L85
+- function labels L86
+- property exclusive L87
+- property notifications L88
+- property activeUuids L89
+- property activeNames L94
+- property activeUuid L95
+- property connected L96
+- property defaultUuid L102: switch pointing at nothing; empty or unknown falls back to the first one.
+- property defaultName L109
+- property orderedTunnels L112: are always the one that kicks in.
+- property defaultSaving L118
+- property pendingAction L120: The action in flight, so its toast can report what actually happened.
+- property busy L122
+- property rxBytes L123
+- property txBytes L124
+- property rxRate L125
+- property txRate L126
+- property historyLength L128: Last minute of rates, oldest first, for the traffic graph.
+- property rxHistory L129
+- property txHistory L130
+- property lastSampleMs L131
+- property publicIp L132
+- property ipChecking L133
+- property nowTick L134
+- property connGen L139: moved on, so nothing measured through one route is shown for another.
+- property trafficFor L140
+- property ipFor L141
+- property ipOwed L142
+- property sampleIface L143
+- property foreground L146: Popup colors from the theme; the accent marks a live tunnel.
+- property accent L147
+- property urgent L148
+- property dim L149
+- property fontFamily L150
+- property hoverFill L151
+- property activeInfo L153
+- property connSince L156
+- property hostIsIp L157
+- property ipMismatch L159: The exit IP must be the gateway's address; anything else is wrong.
+- property ipVerified L160
+- property sinceText L161
+- function fmtRate L171
+- function fmtBytes L177
+- function refresh L185
+- function resetLiveStats L187
+- function connectionChanged L199: The active tunnel changed: what was measured belongs to the old route.
+- function isCurrent L207
+- function sampleTraffic L211: samples the current one.
+- function takeTraffic L223: A rate needs both samples from one interface of the current connection.
+- function checkIp L248: `running` true until then).
+- function takeIp L264: The helper prints one canonical IPv4 address or nothing at all.
+- function ipEnded L270
+- function runAction L277
+- function tunnelByUuid L285
+- function nameOf L291
+- function resolveTunnel L295: Returns { uuid } or { error } with the reply for the caller.
+- function isIpLiteral L306: Canonical IPv4 only: four octets 0-255, no leading zeros.
+- function expectedHostFor L310: profile's endpoint is a hostname, which the panel does not verify either.
+- function notifyOutcome L326: the lock (a restore after a deadline, or another panel), so nothing ran.
+- function connectTo L360: came out of the last discovery are ever passed on.
+- function disconnectFrom L376: (8 s): 18 + 15 N in the helper.
+- function disconnectAll L382
+- function togglePower L388
+- function setDefault L394: UUID is stored, so a profile that shares its name stays the default.
+- function listReply L405: so. Zero tunnels always fit (one default name, at most 1,536 characters).
+- function tunnelsJson L412
+- function clipIpc L420: Plain-text replies only; JSON goes through tunnelsJson.
+- component KeyCap L570: A key as printed on the keyboard, for the keys the panel answers to.
+- component TrafficGraph L592: a line, both on one scale so their sizes compare.
 
-## tests/panel-logic-test.js (253 lines)
+## tests/panel-logic-test.js (313 lines)
 Panel logic test: runs the real functions and bindings of Panel.qml under
 - function closeBrace L23: break it, and the cut then fails to compile.
 - function functionSource L41
 - function bindingSource L48: `readonly property <type> name: <expression or { block }>` as a getter.
-- function same L71: compare their JSON instead of using deepEqual.
-- function check L75
-- function makeProc L80: A stub of Quickshell's Process: starts, stops (TERM) and finish(text).
-- function makePanel L100
-- function tunnel L137
-- function discover L140: What the discovery handler does with a new list.
+- function same L73: compare their JSON instead of using deepEqual.
+- function check L77
+- function makeProc L82: A stub of Quickshell's Process: starts, stops (TERM) and finish(text).
+- function makePanel L102
+- function tunnel L139
+- function discover L142: What the discovery handler does with a new list.
+- function fullSet L255: Finding 8 of the 2026-12-04 Codex review.
 
 ## tests/wg-helper-test.sh (374 lines)
 Tests for `wg-helper.sh up`, `down`, `list` and the restore after a signal.

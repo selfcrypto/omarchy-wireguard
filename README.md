@@ -88,7 +88,7 @@ omarchy bar set io.github.selfcrypto.wireguard refreshIntervalSec 5
 
 ```bash
 omarchy-shell io.github.selfcrypto.wireguard status          # "gateway", "disconnected" or "unavailable"
-omarchy-shell io.github.selfcrypto.wireguard list            # JSON: tunnels with UUIDs, active, default, stale
+omarchy-shell io.github.selfcrypto.wireguard list            # JSON: tunnels with UUIDs, active, default, stale, truncated
 omarchy-shell io.github.selfcrypto.wireguard on | off        # default tunnel up / everything down
 omarchy-shell io.github.selfcrypto.wireguard up <name|uuid>
 omarchy-shell io.github.selfcrypto.wireguard down <name|uuid>
@@ -156,7 +156,9 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
   only when the trace carries exactly one `ip=` line holding a canonical
   IPv4 address.
 - Text from outside (names, endpoints, the exit IP) is shown as plain text,
-  capped and elided. IPC replies have the same limits.
+  capped and elided. IPC replies have the same limits. `list` is always
+  whole JSON: its ceiling (128 KiB) is above the worst case of these limits,
+  and past it tunnels would be dropped from the end with `"truncated": true`.
 
 ## Working on the code
 

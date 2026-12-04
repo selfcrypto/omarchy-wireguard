@@ -60,7 +60,16 @@ Panel {
   readonly property int maxNameChars: 256
   readonly property int maxLabelChars: 64      // a name as displayed
   readonly property int maxLineChars: 300      // a tooltip, hero line or toast
-  readonly property int maxIpcChars: 32768     // an IPC reply
+  readonly property int maxIpcChars: 32768     // a plain-text IPC reply
+  // The IPC `list` reply. Worst case of the limits here, in JSON characters:
+  // a name is 256 UTF-16 units of 6 characters each (a lone surrogate is
+  // written \udXXX) = 1,536, an interface 15 × 6 = 90, a host 253, a UUID 36,
+  // `since` 24 (the longest number JSON writes), keys and quotes 65: 2,004 per
+  // tunnel. tunnels 32 × 2,004 + 33 = 64,161; active 32 × 1,538 + 33 = 49,249;
+  // activeUuids 32 × 38 + 33 = 1,249; default name 1,538 and UUID 38; the
+  // other keys and booleans 119. Total 116,354, checked by
+  // tests/panel-logic-test.js; 131,072 leaves room for one more field.
+  readonly property int maxListChars: 131072
 
   readonly property string helper: decodeURIComponent(String(Qt.resolvedUrl("wg-helper.sh")).replace(/^file:\/\//, ""))
   // Every external command: deadline over the whole process group, then KILL.
@@ -390,12 +399,24 @@ Panel {
     defaultProc.running = true
   }
 
-  // Bounded by construction (at most maxProfiles entries of capped fields);
-  // the hard ceiling is there so no reply can grow past it regardless.
-  function tunnelsJson() {
-    return clipIpc(JSON.stringify({ exclusive: exclusive, stale: listFailed, defaultTunnel: defaultName, defaultUuid: defaultUuid,
-      active: activeNames, activeUuids: activeUuids, tunnels: tunnels }))
+  // The IPC `list` reply is never cut through: past maxListChars, tunnels are
+  // dropped from the end (with their `active` entries) and `truncated` says
+  // so. Zero tunnels always fit (one default name, at most 1,536 characters).
+  function listReply(n) {
+    var kept = tunnels.slice(0, n)
+    var on = kept.filter(function(t) { return t.active })
+    return JSON.stringify({ exclusive: exclusive, stale: listFailed, truncated: n < tunnels.length,
+      defaultTunnel: defaultName, defaultUuid: defaultUuid,
+      active: on.map(function(t) { return t.name }), activeUuids: on.map(function(t) { return t.uuid }), tunnels: kept })
   }
+  function tunnelsJson() {
+    for (var n = tunnels.length; n > 0; n--) {
+      var s = listReply(n)
+      if (s.length <= maxListChars) return s
+    }
+    return listReply(0)
+  }
+  // Plain-text replies only; JSON goes through tunnelsJson.
   function clipIpc(s) { return s.length > maxIpcChars ? s.slice(0, maxIpcChars) : s }
 
   // One poll for everything: every WireGuard profile, whether it is active,
