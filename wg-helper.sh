@@ -7,7 +7,8 @@
 # so each operation has a wall-clock deadline that covers its whole process
 # group, fixed argv (nothing is ever re-tokenised by a shell), and bounded
 # output: every value is validated and clipped on the producer side before the
-# widget sees it. Exit 65 means an argument was rejected.
+# widget sees it. Exit 65 means an argument was rejected, 70 that the helper
+# cannot run here (BusyBox ash).
 #
 # Commands
 #   list                      JSON array of WireGuard profiles known to
@@ -40,6 +41,14 @@
 # the same name, and `nmcli connection up NAME` then picks one of them.
 
 set -u
+
+# bash or dash with GNU coreutils `timeout`. BusyBox ash runs its own
+# `timeout` applet first, whose exit codes and kill-after differ, so it is
+# refused rather than half supported.
+if [ -n "${BB_ASH_VERSION:-}" ]; then
+  echo "wg-helper.sh: needs bash or dash and coreutils timeout, not BusyBox ash" >&2
+  exit 70
+fi
 
 MAX_PROFILES=32        # profiles listed and accepted as arguments
 MAX_NAME_BYTES=256     # a NetworkManager connection id
@@ -223,14 +232,31 @@ restore() {
   exit 3
 }
 
+# gone PGID: up to 1 s for every process of a killed step's group to be
+# gone, so nothing of it can still act once the restore starts. A process
+# still listed after that has a KILL pending and runs no more code, and a
+# longer wait would eat the 3 s before the outer KILL.
+gone() {
+  i=0
+  while kill -0 "-$1" 2>/dev/null && [ "$i" -lt 10 ]; do
+    timeout -k 3 1 sleep 0.1
+    i=$((i + 1))
+  done
+}
+
 # TERM, INT or HUP during a switch. The supervising `timeout` sends KILL to
 # this process group 3 s after its TERM, so the restore runs as a new
 # `timeout` (own process group, own deadline) that the KILL does not reach.
+# The step's whole group is killed first (`kill -KILL -PGID`: dash refuses
+# `--` there), not only its `timeout`, so an activation cannot land after
+# the restore has checked the state. The plain PID covers a step killed
+# before its `timeout` made its own group.
 interrupted() {
   trap '' TERM INT HUP
   if [ -n "$step" ]; then
-    kill -KILL -- "-$step" 2>/dev/null || kill -KILL "$step" 2>/dev/null
+    kill -KILL "-$step" 2>/dev/null || kill -KILL "$step" 2>/dev/null
     wait "$step"
+    gone "$step"
   fi
   set -- $prev
   timeout -k 3 $((35 + 25 * $#)) sh "$0" restore "$target" "$@" &

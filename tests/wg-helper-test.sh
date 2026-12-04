@@ -13,6 +13,8 @@
 #   UP_NOT_ACTIVE  `up` exits 0, profile stays down
 #   SLOW_UP        `up` sleeps 30 s first
 #   LAG_UP         `up` sleeps 4 s first, then succeeds
+#   STUBBORN_UP    `up` ignores TERM, writes its PID to $NMCLI_STATE.pid,
+#                  sleeps 2 s, then succeeds
 #   FAIL_DOWN      `down` exits 10, profile stays up
 #   DOWN_GONE      `down` exits 10, profile goes down anyway
 # FAIL_QUERY=1 makes `connection show --active` fail, FAIL_LIST=1 the
@@ -51,6 +53,7 @@ case "$4" in
   up)
     has "${SLOW_UP:-}" && sleep 30
     has "${LAG_UP:-}" && sleep 4
+    if has "${STUBBORN_UP:-}"; then trap '' TERM; echo $$ > "$NMCLI_STATE.pid"; sleep 2; fi
     has "${FAIL_UP:-}" && exit 4
     has "${UP_NOT_ACTIVE:-}" && exit 0
     grep -qixF "$u" "$NMCLI_STATE" || printf '%s\n' "$u" >> "$NMCLI_STATE"
@@ -90,12 +93,12 @@ pass=0
 knobs() {
   FAIL_UP=${FAIL_UP:-} UP_NOT_ACTIVE=${UP_NOT_ACTIVE:-} SLOW_UP=${SLOW_UP:-} LAG_UP=${LAG_UP:-}
   FAIL_DOWN=${FAIL_DOWN:-} DOWN_GONE=${DOWN_GONE:-} FAIL_QUERY=${FAIL_QUERY:-}
-  UP_ERROR_ACTIVE=${UP_ERROR_ACTIVE:-}
-  export FAIL_UP UP_NOT_ACTIVE SLOW_UP LAG_UP FAIL_DOWN DOWN_GONE FAIL_QUERY UP_ERROR_ACTIVE
+  UP_ERROR_ACTIVE=${UP_ERROR_ACTIVE:-} STUBBORN_UP=${STUBBORN_UP:-}
+  export FAIL_UP UP_NOT_ACTIVE SLOW_UP LAG_UP FAIL_DOWN DOWN_GONE FAIL_QUERY UP_ERROR_ACTIVE STUBBORN_UP
 }
 reset_knobs() {
   FAIL_UP='' UP_NOT_ACTIVE='' SLOW_UP='' LAG_UP='' FAIL_DOWN='' DOWN_GONE='' FAIL_QUERY=''
-  UP_ERROR_ACTIVE=''
+  UP_ERROR_ACTIVE='' STUBBORN_UP=''
 }
 
 # Sets the active profiles, e.g. `active B C`.
@@ -303,6 +306,26 @@ sleep 1
 kill -TERM "$pid"
 wait "$pid"; rc=$?
 verdict "TERM to the helper mid-switch: restored, exit 3" 3 "$rc" "$(dn B; up A; dn A; up B)" "B"
+
+# The activation ignores TERM. The trap kills the step's whole process
+# group, not only its `timeout`, so the activation never lands after the
+# restore: the fake nmcli is dead when the helper exits and B stays the only
+# active profile once the 2 s it would have slept are over. Under dash,
+# `kill -KILL -- -PGID` fails and only the `timeout` died.
+active B; STUBBORN_UP="|A|"; knobs; : > "$NMCLI_LOG"; rm -f "$NMCLI_STATE.pid"
+sh "$helper" up "$A" "$B" >/dev/null 2>&1 &
+pid=$!
+i=0; while [ ! -s "$NMCLI_STATE.pid" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+kill -TERM "$pid"
+wait "$pid"; rc=$?
+if kill -0 "$(cat "$NMCLI_STATE.pid")" 2>/dev/null; then rc=99; fi
+sleep 2.5
+verdict "activation that ignores TERM is killed with its group: exit 3" 3 "$rc" "$(dn B; up A; dn A; up B)" "B"
+
+# BusyBox ash is refused: its `timeout` applet has other exit codes.
+active B; knobs; : > "$NMCLI_LOG"
+BB_ASH_VERSION=1.36.1 sh "$helper" up "$A" "$B" >/dev/null 2>&1; rc=$?
+verdict "BusyBox ash is refused: 70, nothing touched" 70 "$rc" "" "B"
 
 echo "$pass passed, $failed failed"
 [ "$failed" -eq 0 ]

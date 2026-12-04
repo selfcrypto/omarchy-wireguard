@@ -3,13 +3,29 @@
 Static checks and the helper test (the lint warnings about unqualified access and `QObject`
 members are the baseline, 60 on 2026-12-04). `tests/wg-helper-test.sh` runs `wg-helper.sh up`,
 `down` and `list` against a fake `nmcli` that logs its calls and keeps the active set in a file,
-so it never touches the network. It takes about 10 s (three cases send signals mid-switch):
+so it never touches the network. It takes about 15 s (four cases send signals mid-switch):
 
 ```bash
 sh -n wg-helper.sh
 sh tests/wg-helper-test.sh
 /usr/lib/qt6/bin/qmllint -I ~/.local/share/qml-imports -I /usr/lib/qt6/qml Panel.qml
 ```
+
+The helper must also pass under dash (finding 5 of the 2026-12-04 Codex review was dash only).
+dash is not installed: take the signed Arch package from the Omarchy mirror, verify it, extract
+only the binary and put an `sh` link to it first on `PATH`. Stop if the signature check fails.
+
+```bash
+T=$(mktemp -d) && cd "$T"
+curl -fsSLO https://stable-mirror.omarchy.org/core/os/x86_64/dash-0.5.13.4-1-x86_64.pkg.tar.zst
+curl -fsSLO https://stable-mirror.omarchy.org/core/os/x86_64/dash-0.5.13.4-1-x86_64.pkg.tar.zst.sig
+pacman-key --verify dash-0.5.13.4-1-x86_64.pkg.tar.zst.sig dash-0.5.13.4-1-x86_64.pkg.tar.zst
+mkdir root dash-path && tar -xf dash-0.5.13.4-1-x86_64.pkg.tar.zst -C root usr/bin/dash
+ln -s "$T/root/usr/bin/dash" dash-path/sh
+cd - && PATH="$T/dash-path:$PATH" sh tests/wg-helper-test.sh
+```
+
+BusyBox ash is not supported (the helper exits 70 under it); see `docs/decisions.md`.
 
 Live check in the shell. Copy the panel into the installed clone, restart the shell, open it:
 
