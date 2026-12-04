@@ -433,5 +433,17 @@ check("toasts: a success says switched only when the helper took a tunnel down",
   same(p.toasts, ["Switched to a", "Connected to a"])
 })
 
+// Reviewer round on 1.3.3, finding 1: exit 8 (the final query failed) is
+// neither a success nor a failure the helper verified.
+check("toasts: 8 says the state is not confirmed, for up and down", () => {
+  const p = makePanel()
+  p.tunnels = [tunnel(A, "a", false), tunnel(B, "b", true)]
+  p.notifyOutcome({ kind: "connect", uuid: A, name: "a", switched: true, exclusive: true }, false, 8, p.parseResult("-" + B + "\n"))
+  p.notifyOutcome({ kind: "connect", uuid: A, name: "a", switched: false, exclusive: false }, false, 8, p.parseResult("\n"))
+  p.notifyOutcome({ kind: "disconnect", names: ["b"] }, false, 8)
+  same(p.toasts, ["a not confirmed, the tunnel state could not be read",
+    "a not confirmed, the tunnel state could not be read", "b not confirmed down, the tunnel state could not be read"])
+})
+
 console.log(passed + " passed, " + failed + " failed")
 process.exit(failed ? 1 : 0)

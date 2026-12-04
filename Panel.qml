@@ -327,6 +327,8 @@ Panel {
   // them is not, and 5 when the failed tunnel is still active (the others
   // then stay down). 6 and 7: the helper could not read the active tunnels,
   // or found more than the panel's deadline allows, and changed nothing.
+  // 8: the query that confirms the final state failed, so the helper claims
+  // nothing (for `up` and `down`) and the toast says so.
   // 124 and 128 or more mean the helper was stopped: it then restores in a
   // process of its own. 75: another change still held the lock (a restore
   // after a deadline, or another panel), so nothing ran. Which tunnels were
@@ -345,6 +347,7 @@ Panel {
         if (code === 75) body = name + " not connected" + held
         else if (code === 6) body = "Switch to " + name + " not attempted, active tunnels could not be read"
         else if (code === 7) body = "Switch to " + name + " not attempted, tunnel list out of date"
+        else if (code === 8) body = name + " not confirmed, the tunnel state could not be read"
         else if (stopped) body = name + how + ", restoring the previous state"
         else if (code === 1 && action.exclusive) body = name + " failed to come up, left disconnected"
         else if (code === 3 && result && result.back.length) body = "Switch to " + name + " failed, back on " + namesOf(result.back)
@@ -366,7 +369,9 @@ Panel {
     var names = labels(action.names)
     Util.execArgv(supervised(5, ok
       ? ["notify", "normal", "Disconnected from " + names]
-      : ["notify", "critical", code === 75 ? names + " not brought down" + held : "Could not bring down " + names]))
+      : ["notify", "critical", code === 75 ? names + " not brought down" + held
+        : code === 8 ? names + " not confirmed down, the tunnel state could not be read"
+        : "Could not bring down " + names]))
   }
 
   // The result line of `up`, parsed strictly: { back, missing } (UUIDs the
