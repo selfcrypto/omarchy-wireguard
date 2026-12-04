@@ -8,7 +8,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | What | Where | Also moves |
 |---|---|---|
 | How tunnels are found | `wg-helper.sh` (`list`), `Panel.qml` (`statusProc`, `refresh`) | README "How it runs things" |
-| Connecting, switching, disconnecting | `Panel.qml` (`connectTo`, `maxOthers`, `disconnectFrom`, `disconnectAll`), `wg-helper.sh` (`cmd_up`, `active_wireguard`, `cmd_down`, `restore`, `finish`, `interrupted`, `gone`, `take_lock`, `run`, `reap`) | `tests/wg-helper-test.sh`, deadlines in both files, argument and exit code contract in `docs/decisions.md` |
+| Connecting, switching, disconnecting | `Panel.qml` (`connectTo`, `maxOthers`, `disconnectFrom`, `disconnectAll`), `wg-helper.sh` (`cmd_up`, `active_wireguard`, `query_active`, `is_up`, `is_listed`, `cmd_down`, `restore`, `finish`, `interrupted`, `gone`, `take_lock`, `run`, `reap`) | `tests/wg-helper-test.sh`, deadlines in both files, argument and exit code contract in `docs/decisions.md` |
 | Profile identity (UUID), name lookup for IPC | `Panel.qml` (`tunnelByUuid`, `resolveTunnel`, `defaultUuid`), `wg-helper.sh` (`valid_uuid`) | README "IPC" |
 | The default tunnel | `Panel.qml` (`defaultUuid`, `defaultName`, `setDefault`) | README "Configuration" |
 | Traffic rates and the graph | `Panel.qml` (`sampleTraffic`, `takeTraffic`, `trafficProc`, `rxHistory`, `TrafficGraph`), `wg-helper.sh` (`stats`) | `tests/panel-logic-test.js` |
@@ -28,7 +28,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | `Panel.qml` | The widget: state from NetworkManager, panel, traffic graph, exit IP, toasts, IPC |
 | `AccentSwitch.qml` | On/off switch of the hero: stock size, accent track when on |
 | `wg-helper.sh` | One supervised process per operation; validates and clips everything it prints |
-| `tests/wg-helper-test.sh` | `wg-helper.sh up`, `down`, `list` against a fake `nmcli` with state: exit codes, result line, nmcli calls, final active set, signals mid-switch, the lock, children left by a step; passes under bash and dash |
+| `tests/wg-helper-test.sh` | `wg-helper.sh up`, `down`, `list` against a fake `nmcli` with state (activated, activating, deactivating): exit codes, result line, nmcli calls, final active set, signals mid-switch, the lock, children left by a step; passes under bash and dash |
 | `tests/panel-logic-test.js` | Real `Panel.qml` functions and bindings under node with Quickshell `Process` stubs: exit IP and traffic samples per connection, IPC `list` size and replies, `up` argv and deadline, toasts from the result line; fails when a named function is missing |
 | `manifest.json` | Plugin id, version, settings schema, marketplace descriptions |
 | `preview.png` | Marketplace image, 1920×960, from a screenshot of the panel with sample data |

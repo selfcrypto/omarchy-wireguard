@@ -132,19 +132,28 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
   Inside the helper every `nmcli` call has its own `timeout`, so a switch
   ends by itself before its deadline.
 - The tunnels a switch takes down are read from NetworkManager by the helper
-  itself, under its lock: every active WireGuard connection but the new one,
-  whatever the panel last saw. When that query fails, or finds more tunnels
+  itself, under its lock: every WireGuard connection NetworkManager lists as
+  active but the new one, in any state, whatever the panel last saw. Only
+  those that were fully up ("activated") count as previous tunnels and are
+  brought back after a failure. When that query fails, or finds more tunnels
   than the panel's deadline was computed for, nothing changes and the toast
   says the switch was not attempted.
-- A switch brings the new tunnel up only once NetworkManager reports every
-  previous tunnel down, and reports success only when the new one is active
-  and the previous ones are not.
+- A switch brings the new tunnel up only once NetworkManager lists none of
+  the tunnels it took down, and reports success only when one query shows
+  the new one "activated" and the others gone. A tunnel still activating or
+  deactivating is neither up nor down.
+- An outcome comes only from a query of NetworkManager's state that
+  succeeded. When the query that decides fails, nothing is claimed and the
+  toast says the state could not be read. If that happens before the new
+  tunnel goes up, the switch stops and the previous tunnels are brought
+  back; after the new tunnel was taken down, the previous ones stay down,
+  because the new one may still be up.
 - A failed switch takes the new tunnel down and brings back the tunnels that
   were active before it, read from NetworkManager's active connections, and
-  checks the result. If the new tunnel stays active, the previous ones stay
-  down and the toast says so. The helper prints one line with the previous
-  tunnels and whether NetworkManager showed each active at the end; the
-  toast names tunnels from that line only.
+  checks the result. If the new tunnel is still listed, the previous ones
+  stay down and the toast says so. The helper prints one line with the
+  previous tunnels and whether NetworkManager showed each "activated" at the
+  end; the toast names tunnels from that line only.
   If the switch is interrupted (deadline, TERM, INT or HUP), the helper kills
   the step in flight with its whole process group and runs the same restore
   in a process group of its own, so the final KILL does not stop it.

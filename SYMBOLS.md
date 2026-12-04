@@ -23,7 +23,7 @@ On/off switch with the size and off look of the shell's ToggleSwitch and an
 - property knobInset L31
 - property pad L32
 
-## Panel.qml (1126 lines)
+## Panel.qml (1131 lines)
 WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - property tunnels L51: Straight from NetworkManager: [{ uuid, name, active, iface, host, since }].
 - property discovered L52
@@ -101,26 +101,26 @@ WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - function resolveTunnel L300: Returns { uuid } or { error } with the reply for the caller.
 - function isIpLiteral L311: Canonical IPv4 only: four octets 0-255, no leading zeros.
 - function expectedHostFor L315: profile's endpoint is a hostname, which the panel does not verify either.
-- function notifyOutcome L336: or malformed line, or a stopped helper, gives a toast that names none.
-- function parseResult L375: line is missing, too long or holds anything but +UUID and -UUID.
-- function namesOf L396: counted, never guessed.
-- function connectTo L415: Returns "" when the action started, otherwise why not (the IPC reply).
-- function maxOthers L435: not caught up with), at most maxProfiles - 1 (what the helper accepts).
-- function disconnectFrom L439: (8 s): 18 + 15 N in the helper.
-- function disconnectAll L446
-- function ipcOn L455: reported by the toast.
-- function ipcOff L456
-- function ipcUp L457
-- function ipcDown L458
-- function togglePower L460
-- function setDefault L466: UUID is stored, so a profile that shares its name stays the default.
-- function listReply L477: so. Zero tunnels always fit (one default name, at most 1,536 characters).
-- function tunnelsJson L484
-- function clipIpc L492: Plain-text replies only; JSON goes through tunnelsJson.
-- component KeyCap L649: A key as printed on the keyboard, for the keys the panel answers to.
-- component TrafficGraph L671: a line, both on one scale so their sizes compare.
+- function notifyOutcome L338: or malformed line, or a stopped helper, gives a toast that names none.
+- function parseResult L380: line is missing, too long or holds anything but +UUID and -UUID.
+- function namesOf L401: counted, never guessed.
+- function connectTo L420: Returns "" when the action started, otherwise why not (the IPC reply).
+- function maxOthers L440: not caught up with), at most maxProfiles - 1 (what the helper accepts).
+- function disconnectFrom L444: (8 s): 18 + 15 N in the helper.
+- function disconnectAll L451
+- function ipcOn L460: reported by the toast.
+- function ipcOff L461
+- function ipcUp L462
+- function ipcDown L463
+- function togglePower L465
+- function setDefault L471: UUID is stored, so a profile that shares its name stays the default.
+- function listReply L482: so. Zero tunnels always fit (one default name, at most 1,536 characters).
+- function tunnelsJson L489
+- function clipIpc L497: Plain-text replies only; JSON goes through tunnelsJson.
+- component KeyCap L654: A key as printed on the keyboard, for the keys the panel answers to.
+- component TrafficGraph L676: a line, both on one scale so their sizes compare.
 
-## tests/panel-logic-test.js (437 lines)
+## tests/panel-logic-test.js (449 lines)
 Panel logic test: runs the real functions and bindings of Panel.qml under
 - function closeBrace L23: break it, and the cut then fails to compile.
 - function functionSource L41
@@ -133,55 +133,57 @@ Panel logic test: runs the real functions and bindings of Panel.qml under
 - function discover L157: What the discovery handler does with a new list.
 - function fullSet L270: Finding 8 of the 2026-12-04 Codex review.
 
-## tests/wg-helper-test.sh (462 lines)
+## tests/wg-helper-test.sh (535 lines)
 Tests for `wg-helper.sh up`, `down`, `list` and the restore after a signal.
-- fn has L63
-- fn drop L64
-- fn id L106
-- fn up L108
-- fn dn L109
-- fn state L111: The state file as a sorted line of letters.
-- fn knobs L116
-- fn reset_knobs L125
-- fn active L131: Sets the active profiles, e.g. `active B C`.
-- fn verdict L136
-- fn check L157: set, stdout must be exactly that line (the result line of `up`).
-- fn list_check L302: list_check NAME WANT_EXIT WANT_OUTPUT: `wg-helper.sh list` against LIST_OUT.
-- fn wait_state L353: wait_state STATE: up to 12 s for the restore to settle.
-- fn gone_pid L436: init, which takes a moment).
+- fn has L76
+- fn drop L77
+- fn mark L78
+- fn id L124
+- fn up L126
+- fn dn L127
+- fn state L130: but not activated.
+- fn knobs L135
+- fn reset_knobs L145
+- fn active L152: Sets the active profiles, e.g. `active B C`; `C~` lists C as deactivating.
+- fn verdict L161
+- fn check L182: set, stdout must be exactly that line (the result line of `up`).
+- fn list_check L365: list_check NAME WANT_EXIT WANT_OUTPUT: `wg-helper.sh list` against LIST_OUT.
+- fn wait_state L416: wait_state STATE: up to 12 s for the restore to settle.
+- fn gone_pid L509: init, which takes a moment).
 
-## wg-helper.sh (490 lines)
+## wg-helper.sh (505 lines)
 Helper for the WireGuard bar widget (Panel.qml). Every external command the
-- fn clip L99
-- fn json_str L100
-- fn bytes L101
-- fn valid_name L104: A profile name: non-empty, no control characters, bounded.
-- fn valid_uuid L111: A NetworkManager connection UUID, 8-4-4-4-12 hex digits.
-- fn valid_iface L119: shown and travels in JSON. A quote or a backslash is allowed and escaped.
-- fn valid_ipv4 L125: Exactly four decimal octets 0-255, no leading zeros.
-- fn valid_host L130: A peer endpoint host: DNS label characters, or an IPv4/IPv6 literal.
-- fn cmd_list L134
-- fn cmd_stats L181
-- fn cmd_ip L194: accepted only when the trace has exactly one canonical ip= line.
-- fn check_uuids L208: surprise is possible.
-- fn run L222
-- fn reap L227
-- fn nm_up L234
-- fn nm_down L235
-- fn query_active L241
-- fn is_active L248: A UUID is hex digits and dashes, so it is safe in the pattern.
-- fn lower L249
-- fn active_wireguard L252: into $prev; their number into $nprev.
-- fn lock_dir L265: private one in the cache directory when that is unset or not the user's.
-- fn take_lock L279: fd 9: every other command runs with it closed (see `run`).
-- fn open_scratch L296: it ends, so a helper killed by the outer KILL leaves nothing behind.
-- fn finish L304: only, never from its own list.
-- fn restore L318: a query fails, the exit codes decide.
-- fn gone L341: longer wait would eat the 3 s before the outer KILL.
-- fn interrupted L358: switch gets no result line.
-- fn valid_count L372: --max-others N: 1 to MAX_PROFILES - 1, no leading zero.
-- fn cmd_up L377
-- fn cmd_restore L430: `up` it restores for, held already (flock on the same open file succeeds).
-- fn cmd_down L447: returned; when that cannot be checked, 1 if any deactivation failed.
-- fn cmd_notify L460
-- fn cmd_notify_connect L465
+- fn clip L105
+- fn json_str L106
+- fn bytes L107
+- fn valid_name L110: A profile name: non-empty, no control characters, bounded.
+- fn valid_uuid L117: A NetworkManager connection UUID, 8-4-4-4-12 hex digits.
+- fn valid_iface L125: shown and travels in JSON. A quote or a backslash is allowed and escaped.
+- fn valid_ipv4 L131: Exactly four decimal octets 0-255, no leading zeros.
+- fn valid_host L136: A peer endpoint host: DNS label characters, or an IPv4/IPv6 literal.
+- fn cmd_list L140
+- fn cmd_stats L187
+- fn cmd_ip L200: accepted only when the trace has exactly one canonical ip= line.
+- fn check_uuids L214: surprise is possible.
+- fn run L228
+- fn reap L233
+- fn nm_up L240
+- fn nm_down L241
+- fn query_active L249
+- fn is_up L257: $act and "activated". is_listed: in $act in any state, so not yet gone.
+- fn is_listed L258
+- fn lower L259
+- fn active_wireguard L263: "activated" ones also into $prev.
+- fn lock_dir L278: private one in the cache directory when that is unset or not the user's.
+- fn take_lock L292: fd 9: every other command runs with it closed (see `run`).
+- fn open_scratch L309: it ends, so a helper killed by the outer KILL leaves nothing behind.
+- fn finish L317: only, never from its own list.
+- fn restore L333: query fails, every PREV is brought up. A failed final query gives 8.
+- fn gone L356: longer wait would eat the 3 s before the outer KILL.
+- fn interrupted L373: switch gets no result line.
+- fn valid_count L387: --max-others N: 1 to MAX_PROFILES - 1, no leading zero.
+- fn cmd_up L392
+- fn cmd_restore L448: `up` it restores for, held already (flock on the same open file succeeds).
+- fn cmd_down L465: whatever nmcli returned, 1 when it lists one, 8 when it fails.
+- fn cmd_notify L475
+- fn cmd_notify_connect L480
