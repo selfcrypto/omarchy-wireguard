@@ -22,7 +22,9 @@
 # FAIL_QUERY=1 makes `connection show --active` fail, FAIL_QUERY_AFTER=N
 # every such query after the Nth, FAIL_LIST=1 the discovery query.
 # NON_WG_ACTIVE is added to the active query's answer as it is (another
-# connection type). LIST_OUT is the discovery output, PEERS_OUT every
+# connection type). SPAWN_LINGER=group makes `down` leave `sleep 300`
+# behind in its process group, SPAWN_LINGER=setsid in a session of its own;
+# its PID goes to $NMCLI_STATE.linger. LIST_OUT is the discovery output, PEERS_OUT every
 # profile's `wireguard.peers`.
 #
 #   sh tests/wg-helper-test.sh      exit 0 when every case passes, 1 otherwise
@@ -71,6 +73,10 @@ case "$4" in
     has "${UP_ERROR_ACTIVE:-}" && exit 4
     exit 0 ;;
   down)
+    case "${SPAWN_LINGER:-}" in
+      group) sleep 300 </dev/null >/dev/null 2>&1 & echo $! > "$NMCLI_STATE.linger" ;;
+      setsid) setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > "$NMCLI_STATE.linger" ;;
+    esac
     has "${FAIL_DOWN:-}" && exit 10
     drop
     has "${DOWN_GONE:-}" && exit 10
@@ -111,14 +117,14 @@ knobs() {
   FAIL_UP=${FAIL_UP:-} UP_NOT_ACTIVE=${UP_NOT_ACTIVE:-} SLOW_UP=${SLOW_UP:-} LAG_UP=${LAG_UP:-}
   FAIL_DOWN=${FAIL_DOWN:-} DOWN_GONE=${DOWN_GONE:-} FAIL_QUERY=${FAIL_QUERY:-}
   UP_ERROR_ACTIVE=${UP_ERROR_ACTIVE:-} STUBBORN_UP=${STUBBORN_UP:-}
-  FAIL_QUERY_AFTER=${FAIL_QUERY_AFTER:-} NON_WG_ACTIVE=${NON_WG_ACTIVE:-}
+  FAIL_QUERY_AFTER=${FAIL_QUERY_AFTER:-} NON_WG_ACTIVE=${NON_WG_ACTIVE:-} SPAWN_LINGER=${SPAWN_LINGER:-}
   export FAIL_UP UP_NOT_ACTIVE SLOW_UP LAG_UP FAIL_DOWN DOWN_GONE FAIL_QUERY UP_ERROR_ACTIVE STUBBORN_UP
-  export FAIL_QUERY_AFTER NON_WG_ACTIVE
+  export FAIL_QUERY_AFTER NON_WG_ACTIVE SPAWN_LINGER
   rm -f "$NMCLI_STATE.queries"
 }
 reset_knobs() {
   FAIL_UP='' UP_NOT_ACTIVE='' SLOW_UP='' LAG_UP='' FAIL_DOWN='' DOWN_GONE='' FAIL_QUERY=''
-  UP_ERROR_ACTIVE='' STUBBORN_UP='' FAIL_QUERY_AFTER='' NON_WG_ACTIVE=''
+  UP_ERROR_ACTIVE='' STUBBORN_UP='' FAIL_QUERY_AFTER='' NON_WG_ACTIVE='' SPAWN_LINGER=''
 }
 
 # Sets the active profiles, e.g. `active B C`.
@@ -421,6 +427,31 @@ wait "$pid"; rc=$?
 if kill -0 "$(cat "$NMCLI_STATE.pid")" 2>/dev/null; then rc=99; fi
 sleep 2.5
 verdict "activation that ignores TERM is killed with its group: exit 3" 3 "$rc" "$(dn B; up A; dn A; up B)" "B"
+
+# A step that leaves a child behind (finding 2 of the second Codex review).
+# The child runs without fd 9, so it cannot keep the lock, and the step's
+# group is killed when the step ends, so it cannot change anything later.
+# gone_pid PID: up to 2 s for PID to be gone (a killed child is reaped by
+# init, which takes a moment).
+gone_pid() {
+  i=0
+  while kill -0 "$1" 2>/dev/null && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+  ! kill -0 "$1" 2>/dev/null
+}
+active B; SPAWN_LINGER=group; rm -f "$NMCLI_STATE.linger"
+check "down whose nmcli leaves a child in its group: ok" 0 "$(dn B)" "" -- down "$B"
+linger=$(cat "$NMCLI_STATE.linger" 2>/dev/null)
+active
+check "the next up is not locked out by that child" 0 "$(up A)" "A" -- up "$A"
+if [ -n "$linger" ] && gone_pid "$linger"; then echo "ok   - the child left in the step's group is killed"; pass=$((pass + 1))
+else echo "FAIL - the child left in the step's group is still running: ${linger:-no pid}"; failed=$((failed + 1)); kill "$linger" 2>/dev/null; fi
+
+active B; SPAWN_LINGER=setsid; rm -f "$NMCLI_STATE.linger"
+check "down whose nmcli leaves a child in its own session: ok" 0 "$(dn B)" "" -- down "$B"
+linger=$(cat "$NMCLI_STATE.linger" 2>/dev/null)
+active
+check "a child outside the step's group does not hold the lock" 0 "$(up A)" "A" -- up "$A"
+[ -z "$linger" ] || kill "$linger" 2>/dev/null
 
 # BusyBox ash is refused: its `timeout` applet has other exit codes.
 active B; knobs; : > "$NMCLI_LOG"

@@ -212,14 +212,22 @@ check_uuids() {
 
 # run BOUND CMD...: CMD under `timeout -k 3 BOUND`, which gives it its own
 # process group, started in the background and waited for. A signal then
-# interrupts `wait` and its trap runs at once, not after the step.
+# interrupts `wait` and its trap runs at once, not after the step. The step
+# runs without fd 9, so nothing it leaves behind holds the lock, and when it
+# ends (done or at its deadline) whatever is left of its group is killed, so
+# nothing of it can change a connection once the next step or command runs.
+# A process with a KILL pending runs no more code, so there is no wait.
 step=''
 untouched=''
 run() {
   b=$1; shift
-  timeout -k 3 "$b" "$@" &
+  timeout -k 3 "$b" "$@" 9>&- &
+  reap
+}
+reap() {
   step=$!
   wait "$step"; r=$?
+  kill -KILL "-$step" 2>/dev/null
   step=''
   return "$r"
 }
@@ -260,17 +268,19 @@ lock_dir() {
   else
     [ -n "${HOME:-}" ] || exit 70
     lockdir="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-wireguard"
-    [ -d "$lockdir" ] || timeout -k 3 2 mkdir -p -m 700 "$lockdir" 2>/dev/null || exit 70
+    [ -d "$lockdir" ] || timeout -k 3 2 mkdir -p -m 700 "$lockdir" 9>&- 2>/dev/null || exit 70
     [ -O "$lockdir" ] || exit 70
   fi
 }
 
 # Opens the lock file on fd 9 and takes the lock, or exits 75 when another
-# process holds it. Children inherit fd 9 and with it the lock.
+# process holds it. Only the helper and the restore it hands over to hold
+# fd 9: every other command runs with it closed (see `run`).
 take_lock() {
   lock_dir
   { command exec 9>>"$lockdir/omarchy-wireguard.lock"; } 2>/dev/null || exit 70
-  run 2 flock -E 75 -n 9 2>/dev/null
+  timeout -k 3 2 flock -E 75 -n 9 2>/dev/null &
+  reap
   case $? in
     0) ;;
     75|124|137) exit 75 ;;
@@ -285,7 +295,7 @@ take_lock() {
 # it ends, so a helper killed by the outer KILL leaves nothing behind.
 open_scratch() {
   scratch="$lockdir/omarchy-wireguard.active"
-  trap 'timeout -k 3 2 rm -f "$scratch"' EXIT
+  trap 'timeout -k 3 2 rm -f "$scratch" 9>&-' EXIT
 }
 
 # finish CODE: the result line of `up` (+UUID verified active by the last
@@ -331,7 +341,7 @@ restore() {
 gone() {
   i=0
   while kill -0 "-$1" 2>/dev/null && [ "$i" -lt 10 ]; do
-    timeout -k 3 1 sleep 0.1
+    timeout -k 3 1 sleep 0.1 9>&-
     i=$((i + 1))
   done
 }
@@ -422,7 +432,8 @@ cmd_restore() {
   target=$1; shift
   prev=$*
   if [ "${WG_HELPER_LOCKED:-}" = 1 ]; then
-    run 2 flock -n 9 2>/dev/null || exit 70
+    timeout -k 3 2 flock -n 9 2>/dev/null &
+    reap || exit 70
     lock_dir
   else
     take_lock

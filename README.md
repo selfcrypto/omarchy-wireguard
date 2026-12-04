@@ -152,6 +152,9 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
   tunnel up or down. The restore after an interruption keeps it until it
   ends. A switch or disconnect that finds it taken changes nothing and its
   toast says another tunnel change is still running.
+  Only the helper and that restore hold it: every `nmcli` call runs without
+  the lock's file descriptor, and whatever a call leaves running in its
+  process group is killed when it ends.
 - Fixed argv: profiles travel as UUIDs in arguments, never inside a script,
   and only UUIDs returned by the last discovery are passed on. Names are
   only shown, because NetworkManager lets two profiles share one.
