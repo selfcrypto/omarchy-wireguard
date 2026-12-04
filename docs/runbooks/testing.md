@@ -29,6 +29,16 @@ ln -s "$T/root/usr/bin/dash" dash-path/sh
 cd - && PATH="$T/dash-path:$PATH" sh tests/wg-helper-test.sh
 ```
 
+Type check of the panel test (node types in a scratch directory, nothing global). Must print
+nothing; `jsconfig.json` leaves `checkJs` off because the test is untyped on purpose:
+
+```bash
+T=$(mktemp -d)
+npm install --cache "$T/npm-cache" --prefix "$T" --no-audit --no-fund --ignore-scripts @types/node
+tsc --allowJs --checkJs --noEmit --target es2022 --module commonjs --types node \
+  --typeRoots "$T/node_modules/@types" --strict false tests/panel-logic-test.js
+```
+
 BusyBox ash is not supported (the helper exits 70 under it); see `docs/decisions.md`.
 
 Live check in the shell. Copy the panel into the installed clone, restart the shell, open it:

@@ -125,8 +125,10 @@ function makePanel(opts) {
   }
   for (const f of functions) vm.runInContext(functionSource(f), ctx)
   // Plain properties the fix adds, with their QML initial values.
-  for (const [name, re] of [["connGen", /property int connGen: (\d+)/], ["ipOwed", /property bool ipOwed: (\w+)/],
-    ["sampleIface", /property string sampleIface: "(.*)"/]]) {
+  /** @type {Array<[string, RegExp]>} */
+  const plain = [["connGen", /property int connGen: (\d+)/], ["ipOwed", /property bool ipOwed: (\w+)/],
+    ["sampleIface", /property string sampleIface: "(.*)"/]]
+  for (const [name, re] of plain) {
     const m = re.exec(src)
     if (!m) throw new Error("Panel.qml: property " + name + " not found")
     ctx[name] = name === "connGen" ? Number(m[1]) : name === "ipOwed" ? m[1] === "true" : m[1]
