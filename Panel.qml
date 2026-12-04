@@ -274,12 +274,14 @@ Panel {
     if (opened) checkIp()
   }
 
+  // False when another action is still running, so nothing was started.
   function runAction(argv, action) {
-    if (actionProc.running) return
+    if (actionProc.running) return false
     busy = true
     pendingAction = action || null
     actionProc.command = argv
     actionProc.running = true
+    return true
   }
 
   function tunnelByUuid(uuid) {
@@ -320,27 +322,28 @@ Panel {
   // exit with code 9, so 137). A failed switch exits 1 when no other tunnel
   // was active, 3 when the tunnels it took down are back up, 4 when one of
   // them is not, and 5 when the failed tunnel is still active (the others
-  // then stay down). 124 and 128 or more mean the helper was stopped:
-  // it then restores in a process of its own. 75: another change still held
-  // the lock (a restore after a deadline, or another panel), so nothing ran.
+  // then stay down). 6 and 7: the helper could not read the active tunnels,
+  // or found more than the panel's deadline allows, and changed nothing.
+  // 124 and 128 or more mean the helper was stopped: it then restores in a
+  // process of its own. 75: another change still held the lock (a restore
+  // after a deadline, or another panel), so nothing ran. Which tunnels were
+  // active before is known only to the helper, so no toast names them.
   function notifyOutcome(action, ok, code) {
     if (!notifications || !action) return
     var held = ", another tunnel change is still running"
     if (action.kind === "connect") {
       if (!ok) {
         var name = label(action.name)
-        var others = action.otherNames || []
         var body = name + " failed to come up"
         var stopped = code === 124 || code >= 128
         var how = code === 124 || code === 137 ? " timed out" : " was interrupted"
         if (code === 75) body = name + " not connected" + held
-        else if (stopped && others.length) body = name + how + ", restoring " + labels(others)
-        else if (stopped) body = name + how + ", taking it down"
+        else if (code === 6) body = "Switch to " + name + " not attempted, active tunnels could not be read"
+        else if (code === 7) body = "Switch to " + name + " not attempted, tunnel list out of date"
+        else if (stopped) body = name + how + ", restoring the previous state"
         else if (code === 1 && action.exclusive) body = name + " failed to come up, left disconnected"
-        else if (code === 3 && others.length) body = "Switch to " + name + " failed, back on " + labels(others)
-        else if (code === 4 && others.length === 1) body = "Switch to " + name + " failed, " + labels(others) + " not confirmed back"
-        else if (code === 4 && others.length) body = "Switch to " + name + " failed, not all of " + labels(others) + " confirmed back"
-        else if (code === 5 && others.length) body = name + " failed and could not be taken down, " + labels(others) + " not restored"
+        else if (code === 3) body = "Switch to " + name + " failed, previous tunnels back on"
+        else if (code === 4) body = "Switch to " + name + " failed, previous tunnels not all confirmed back"
         else if (code === 5) body = name + " failed and could not be taken down"
         Util.execArgv(supervised(5, ["notify", "critical", body]))
         return
@@ -356,34 +359,56 @@ Panel {
   }
 
   // UUIDs travel as arguments, never inside a script, and only UUIDs that
-  // came out of the last discovery are ever passed on.
+  // came out of the last discovery are ever passed on. In exclusive mode the
+  // helper reads the tunnels to take down itself, under its lock, so a stale
+  // or failed discovery cannot leave one out. The panel only bounds them by
+  // the profiles it knows (`--max-others`), and the helper refuses a larger
+  // set, so this deadline is computed for the worst case the helper accepts.
+  // Returns "" when the action started, otherwise why not (the IPC reply).
   function connectTo(uuid) {
     var t = tunnelByUuid(uuid)
-    if (!t || t.active) return
-    var others = []
-    if (exclusive) for (var i = 0; i < activeUuids.length; i++) if (activeUuids[i] !== t.uuid) others.push(activeUuids[i])
-    // The helper's own worst case is 90 s plus 40 s per other (each nmcli
-    // step and the lock under their own timeout, see wg-helper.sh), so
-    // this deadline only fires when something outside nmcli hangs. If it
-    // does, the helper's trap restores the others in a process the final
-    // KILL does not reach, and that process keeps the lock until it ends.
-    runAction(supervised(95 + 40 * others.length, ["up", t.uuid].concat(others)),
-      { kind: "connect", uuid: t.uuid, name: t.name, switched: others.length > 0, exclusive: exclusive, otherNames: others.map(nameOf) })
+    if (!t) return "no tunnel"
+    if (t.active) return "already active"
+    var n = exclusive ? maxOthers() : 0
+    var args = exclusive ? ["up", "--exclusive", "--max-others", String(n), t.uuid] : ["up", t.uuid]
+    var others = exclusive ? activeUuids.filter(function(u) { return u !== t.uuid }) : []
+    // The helper's own worst case is 90 s plus 40 s per previous tunnel
+    // (each nmcli step and the lock under their own timeout, see
+    // wg-helper.sh), so this deadline only fires when something outside
+    // nmcli hangs. If it does, the helper's trap restores the others in a
+    // process the final KILL does not reach, and that process keeps the
+    // lock until it ends.
+    return runAction(supervised(95 + 40 * n, args),
+      { kind: "connect", uuid: t.uuid, name: t.name, switched: others.length > 0, exclusive: exclusive }) ? "" : "busy"
   }
+
+  // The most previous tunnels an exclusive `up` may take down: every profile
+  // of the last discovery but the target, at least 1 (a tunnel the list has
+  // not caught up with), at most maxProfiles - 1 (what the helper accepts).
+  function maxOthers() { return Math.min(maxProfiles - 1, Math.max(1, tunnels.length - 1)) }
 
   // The lock (10 s), a deactivation (15 s) per tunnel and one state check
   // (8 s): 18 + 15 N in the helper.
   function disconnectFrom(uuid) {
     var t = tunnelByUuid(uuid)
-    if (!t || !t.active) return
-    runAction(supervised(35, ["down", t.uuid]), { kind: "disconnect", names: [t.name] })
+    if (!t) return "no tunnel"
+    if (!t.active) return "not active"
+    return runAction(supervised(35, ["down", t.uuid]), { kind: "disconnect", names: [t.name] }) ? "" : "busy"
   }
 
   function disconnectAll() {
-    if (!connected) return
-    runAction(supervised(20 + 15 * activeUuids.length, ["down"].concat(activeUuids)),
-      { kind: "disconnect", names: activeNames.slice() })
+    if (!connected) return "disconnected"
+    return runAction(supervised(20 + 15 * activeUuids.length, ["down"].concat(activeUuids)),
+      { kind: "disconnect", names: activeNames.slice() }) ? "" : "busy"
   }
+
+  // IPC `on`, `off`, `up NAME` and `down NAME`: "ok" when the action started,
+  // otherwise the reason nothing was started. What the helper then does is
+  // reported by the toast.
+  function ipcOn() { return connected ? "already connected" : (connectTo(defaultUuid) || "ok") }
+  function ipcOff() { return listFailed && !connected ? "unavailable" : (disconnectAll() || "ok") }
+  function ipcUp(arg) { var r = resolveTunnel(arg); return r.error ? r.error : (connectTo(r.uuid) || "ok") }
+  function ipcDown(arg) { var r = resolveTunnel(arg); return r.error ? r.error : (disconnectFrom(r.uuid) || "ok") }
 
   function togglePower() { connected ? disconnectAll() : connectTo(defaultUuid) }
 
@@ -541,12 +566,12 @@ Panel {
     function refresh(): string { root.refresh(); return "ok" }
     function status(): string { return root.listFailed ? "unavailable" : (root.connected ? root.clipIpc(root.activeNames.join(",")) : "disconnected") }
     function list(): string { return root.tunnelsJson() }
-    function on(): string { if (!root.connected) root.connectTo(root.defaultUuid); return "ok" }
+    function on(): string { return root.ipcOn() }
     // A stale snapshot with nothing active cannot say what to bring down.
-    function off(): string { if (root.listFailed && !root.connected) return "unavailable"; root.disconnectAll(); return "ok" }
+    function off(): string { return root.ipcOff() }
     // NAME is a UUID or a name; an unknown or shared name is refused.
-    function up(name: string): string { var r = root.resolveTunnel(name); if (r.error) return r.error; root.connectTo(r.uuid); return "ok" }
-    function down(name: string): string { var r = root.resolveTunnel(name); if (r.error) return r.error; root.disconnectFrom(r.uuid); return "ok" }
+    function up(name: string): string { return root.ipcUp(name) }
+    function down(name: string): string { return root.ipcDown(name) }
     function defaultTunnel(): string { return root.defaultName }
     function setDefault(name: string): string {
       var r = root.resolveTunnel(name)

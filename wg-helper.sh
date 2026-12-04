@@ -28,24 +28,32 @@
 #                             Exit 1 and no output when nmcli fails
 #   stats IFACE               rx and tx byte counters of a kernel interface
 #   ip                        the exit IPv4 address, or nothing
-#   up UUID [OTHER...]        bring the OTHERs that are active down, then UUID
-#                             up. If an OTHER is still active after its down,
+#   up UUID                   bring UUID up (the non-exclusive setting); exit 0
+#                             UUID active, 1 failed and UUID inactive, 5 failed
+#                             and UUID still active
+#   up --exclusive --max-others N UUID
+#                             under the lock, read every active WireGuard
+#                             connection; all of them but UUID are the previous
+#                             tunnels. Exit 6 when that query fails and 7 when
+#                             there are more than N, both with nothing changed.
+#                             Otherwise bring the previous tunnels down, then
+#                             UUID up. If one is still active after its down,
 #                             UUID is not touched; if UUID fails it is taken
-#                             down. Either way the OTHERs that were active are
-#                             brought up again. Exit 0 UUID active and every
-#                             OTHER down, 1 failed with no OTHER active before,
-#                             3 failed and every OTHER active again, 4 failed
-#                             and some OTHER not active, 5 failed and UUID
-#                             still active (OTHERs then stay down). In 1, 3
-#                             and 4 UUID is inactive. Codes come from the
-#                             active connections nmcli reports; exit codes
-#                             decide only when that query fails. TERM, INT
-#                             or HUP in the middle start the same restore in its own
+#                             down. Either way the previous tunnels are brought
+#                             up again. Exit 0 UUID active and every previous
+#                             one down, 1 failed with none before, 3 failed and
+#                             every previous one active again, 4 failed and
+#                             some not active, 5 failed and UUID still active
+#                             (the previous ones then stay down). In 1, 3 and 4
+#                             UUID is inactive. Codes come from the active
+#                             connections nmcli reports; exit codes decide only
+#                             when a later query fails. TERM, INT or HUP in
+#                             the middle start the same restore in its own
 #                             process group, so it outlives the KILL that
 #                             follows its supervisor's TERM, and it holds
 #                             the lock until it ends
 #   down UUID...              bring every UUID down; exit 0 when none is active
-#   restore UUID [OTHER...]   internal: the restore of a failed or interrupted up
+#   restore UUID [PREV...]    internal: the restore of a failed or interrupted up
 #   notify URGENCY BODY       desktop toast
 #   notify-connect LEAD [IP]  connect toast that reports the exit IP and flags
 #                             a mismatch with the expected gateway IP
@@ -75,7 +83,9 @@ NM_UP_WAIT=20          # seconds nmcli waits for an activation
 NM_QUERY_WAIT=5        # seconds for the active-connections query
 # Worst cases, each step bounded by `timeout -k 3`: a down 15 s, an up 25 s,
 # a query 8 s, the lock 10 s (creating its directory 5 s, taking it 5 s).
-# `up` with N others: 90 + 40 N s (Panel.qml's deadline is 95 + 40 N).
+# `up` with N previous tunnels: 90 + 40 N s. Panel.qml's deadline is
+# 95 + 40 N with N the --max-others bound, and the helper refuses a larger
+# set (exit 7), so the panel's deadline is always the longer one.
 # `down` of N: 18 + 15 N s (Panel.qml: 20 + 15 N). The restore after a
 # signal, which only checks the lock it inherits (5 s): 36 + 25 N s, run
 # under 40 + 25 N.
@@ -211,13 +221,27 @@ run() {
 nm_up() { run $((NM_UP_WAIT + 2)) nmcli -w "$NM_UP_WAIT" connection up uuid "$1" >/dev/null 2>&1; }
 nm_down() { run $((NM_DOWN_WAIT + 2)) nmcli -w "$NM_DOWN_WAIT" connection down uuid "$1" >/dev/null 2>&1; }
 
-# Reads the UUIDs of the active connections into $act. Fails when nmcli
-# fails, so a caller can tell "not active" from "unknown".
+# Reads the active connections into $act, one UUID:TYPE per line. Fails
+# when nmcli fails, so a caller can tell "not active" from "unknown".
 query_active() {
-  run "$NM_QUERY_WAIT" nmcli -t -f UUID connection show --active >"$scratch" 2>/dev/null || return 1
+  run "$NM_QUERY_WAIT" nmcli -t -f UUID,TYPE connection show --active >"$scratch" 2>/dev/null || return 1
   act=$(head -c "$MAX_LIST_BYTES" "$scratch")
 }
-is_active() { printf '%s\n' "$act" | grep -qixF "$1"; }
+# A UUID is hex digits and dashes, so it is safe in the pattern.
+is_active() { printf '%s\n' "$act" | grep -qi "^$1:"; }
+lower() { printf '%s' "$1" | tr A-F a-f; }
+# The active WireGuard connections in $act other than $target, lowercase,
+# into $prev; their number into $nprev.
+active_wireguard() {
+  prev='' nprev=0
+  t=$(lower "$target")
+  for x in $(printf '%s\n' "$act" | sed -n 's/^\([0-9A-Fa-f-]*\):wireguard$/\1/p' | tr A-F a-f); do
+    valid_uuid "$x" || continue
+    [ "$x" != "$t" ] || continue
+    case " $prev " in *" $x "*) continue ;; esac
+    prev="$prev $x" nprev=$((nprev + 1))
+  done
+}
 
 # The directory of the lock and the scratch file: $XDG_RUNTIME_DIR, or a
 # private one in the cache directory when that is unset or not the user's.
@@ -311,23 +335,41 @@ interrupted() {
   exit "$?"
 }
 
+# --max-others N: 1 to MAX_PROFILES - 1, no leading zero.
+valid_count() {
+  case "$1" in ''|*[!0-9]*|0*) return 1 ;; esac
+  [ "$(bytes "$1")" -le 2 ] && [ "$1" -lt "$MAX_PROFILES" ]
+}
+
 cmd_up() {
-  check_uuids "$@"
-  target=$1; shift
+  bound=''
+  if [ "${1:-}" = --exclusive ]; then
+    [ $# -eq 4 ] && [ "$2" = --max-others ] || exit 64
+    valid_count "$3" || exit 65
+    bound=$3
+    shift 3
+  fi
+  [ $# -eq 1 ] || exit 64
+  check_uuids "$1"
+  target=$1
   take_lock
   open_scratch
-  # The OTHERs that are really active now; all of them when that is unknown.
-  prev=$*
-  if query_active; then
-    prev=''
-    for x in "$@"; do is_active "$x" && prev="$prev $x"; done
+  # Exclusive: the previous tunnels are every WireGuard connection active
+  # now but the target, read under the lock. Nothing is changed when that is
+  # unknown (6) or more than the panel's deadline was computed for (7).
+  prev=''
+  if [ -n "$bound" ]; then
+    query_active || exit 6
+    active_wireguard
+    [ "$nprev" -le "$bound" ] || exit 7
   fi
   trap interrupted TERM INT HUP
   failed=''
   for x in $prev; do nm_down "$x" || failed=1; done
-  # Every OTHER must be down before the target goes up, so two gateways are
-  # never active at once. When the check cannot run, the exit codes decide.
-  if query_active; then
+  # Every previous tunnel must be down before the target goes up, so two
+  # gateways are never active at once. When the check cannot run, the exit
+  # codes decide.
+  if [ -n "$prev" ] && query_active; then
     failed=''
     for x in $prev; do is_active "$x" && failed=1; done
   fi
@@ -335,8 +377,8 @@ cmd_up() {
     untouched=1
     restore
   fi
-  # Up, verified active and every OTHER still down, or up and the check
-  # could not run.
+  # Up, verified active and every previous tunnel still down, or up and the
+  # check could not run.
   if nm_up "$target"; then
     query_active || exit 0
     failed=''

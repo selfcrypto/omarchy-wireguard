@@ -55,9 +55,11 @@ function bindingSource(name) {
 
 const functions = ["supervised", "isIface", "isHost", "isUuid", "isName", "isIpLiteral", "tunnelByUuid", "nameOf",
   "resetLiveStats", "connectionChanged", "isCurrent", "sampleTraffic", "takeTraffic", "checkIp", "takeIp", "ipEnded",
-  "listReply", "tunnelsJson"]
-const bindings = ["maxProfiles", "maxNameChars", "maxIpcChars", "maxListChars", "exclusive", "activeUuids", "activeNames",
-  "activeUuid", "connected", "defaultUuid", "defaultName", "activeInfo", "hostIsIp", "ipVerified", "ipMismatch"]
+  "listReply", "tunnelsJson", "clip", "label", "labels", "resolveTunnel", "expectedHostFor", "runAction", "notifyOutcome",
+  "connectTo", "maxOthers", "disconnectFrom", "disconnectAll", "ipcOn", "ipcOff", "ipcUp", "ipcDown"]
+const bindings = ["maxProfiles", "maxNameChars", "maxLabelChars", "maxLineChars", "maxIpcChars", "maxListChars", "exclusive",
+  "notifications", "activeUuids", "activeNames", "activeUuid", "connected", "defaultUuid", "defaultName", "activeInfo",
+  "hostIsIp", "ipVerified", "ipMismatch"]
 
 // The handlers in Panel.qml must call the functions tested here.
 const wiring = [
@@ -66,6 +68,10 @@ const wiring = [
   "onStreamFinished: root.takeIp(text)",
   "onExited: root.ipEnded()",
   "function list(): string { return root.tunnelsJson() }",
+  "function on(): string { return root.ipcOn() }",
+  "function off(): string { return root.ipcOff() }",
+  "function up(name: string): string { return root.ipcUp(name) }",
+  "function down(name: string): string { return root.ipcDown(name) }",
 ]
 
 // Arrays made inside the vm context have another Array prototype, so
@@ -129,6 +135,9 @@ function makePanel(opts) {
   }
   ctx.ipProc = makeProc((t) => ctx.takeIp(t), () => ctx.ipEnded())
   ctx.trafficProc = makeProc((t) => ctx.takeTraffic(t), () => {})
+  ctx.actionProc = { running: false, command: null }
+  ctx.toasts = []
+  ctx.Util = { execArgv: (argv) => ctx.toasts.push(argv[argv.length - 1]) }
   ctx.now = 1000000
   ctx.Date = { now: () => ctx.now }
   return ctx
@@ -136,6 +145,7 @@ function makePanel(opts) {
 
 const A = "aaaaaaaa-0000-4000-8000-00000000000a"
 const B = "bbbbbbbb-0000-4000-8000-00000000000b"
+const C = "cccccccc-0000-4000-8000-00000000000c"
 function tunnel(uuid, name, active, iface, host) { return { uuid, name, active, iface: iface || "", host: host || "", since: 1700000000 } }
 
 // What the discovery handler does with a new list.
@@ -307,6 +317,69 @@ check("IPC list: past the ceiling, entries are dropped from the end and the repl
 
 check("IPC list: the serializer never clips JSON text", () => {
   assert.ok(!/clipIpc/.test(functionSource("tunnelsJson") + functionSource("listReply")))
+})
+
+// Finding 1 of the second Codex review: the exclusive switch never passes the
+// panel's cached list of active tunnels; the helper reads them under its lock.
+check("exclusive connect: no cached tunnel in argv, bound and deadline from the profile count", () => {
+  const p = makePanel()
+  p.tunnels = [tunnel(A, "a", false), tunnel(B, "b", false)]
+  p.listFailed = true
+  assert.equal(p.connectTo(A), "")
+  same(p.actionProc.command.slice(3), ["135", "sh", "/plugin/wg-helper.sh", "up", "--exclusive", "--max-others", "1", A])
+  const q = makePanel()
+  q.tunnels = [tunnel(A, "a", false), tunnel(B, "b", true), tunnel(C, "c", true), tunnel("dddddddd-0000-4000-8000-00000000000d", "d", false)]
+  q.connectTo(A)
+  same(q.actionProc.command.slice(3), ["215", "sh", "/plugin/wg-helper.sh", "up", "--exclusive", "--max-others", "3", A])
+})
+
+check("exclusive connect: the bound stays within what the helper accepts, deadline above its worst case", () => {
+  const p = makePanel()
+  p.tunnels = fullSet("a", "w", 0).map((t, i) => Object.assign(t, { active: i === 5 }))
+  const n = p.maxOthers()
+  assert.equal(n, 31)
+  p.connectTo(p.tunnels[0].uuid)
+  same(p.actionProc.command.slice(-5, -1), ["up", "--exclusive", "--max-others", "31"])
+  assert.ok(Number(p.actionProc.command[3]) > 90 + 40 * n)
+  const one = makePanel()
+  one.tunnels = [tunnel(A, "a", false)]
+  assert.equal(one.maxOthers(), 1, "a tunnel the list has not caught up with still fits")
+})
+
+check("non-exclusive connect: plain up of the target", () => {
+  const p = makePanel({ settings: { exclusive: false } })
+  p.tunnels = [tunnel(A, "a", false), tunnel(B, "b", true)]
+  p.connectTo(A)
+  same(p.actionProc.command.slice(3), ["95", "sh", "/plugin/wg-helper.sh", "up", A])
+})
+
+check("IPC on, up, down, off answer what happened instead of ok", () => {
+  const p = makePanel()
+  p.tunnels = [tunnel(A, "a", false), tunnel(B, "b", true)]
+  assert.equal(p.ipcOn(), "already connected")
+  assert.equal(p.ipcUp("b"), "already active")
+  assert.equal(p.ipcUp("nope"), "unknown tunnel: nope")
+  assert.equal(p.ipcDown("a"), "not active")
+  p.actionProc.running = true
+  assert.equal(p.ipcUp("a"), "busy")
+  assert.equal(p.ipcOff(), "busy")
+  p.actionProc.running = false
+  assert.equal(p.ipcUp("a"), "ok")
+  const none = makePanel()
+  assert.equal(none.ipcOn(), "no tunnel")
+  none.listFailed = true
+  assert.equal(none.ipcOff(), "unavailable")
+})
+
+check("toasts: 6 and 7 say the switch was not attempted, 3 names no cached tunnel", () => {
+  const p = makePanel()
+  p.tunnels = [tunnel(A, "a", false), tunnel(B, "b", true), tunnel(C, "c", true)]
+  const action = { kind: "connect", uuid: A, name: "a", switched: true, exclusive: true }
+  p.notifyOutcome(action, false, 6)
+  p.notifyOutcome(action, false, 7)
+  p.notifyOutcome(action, false, 3)
+  same(p.toasts, ["Switch to a not attempted, active tunnels could not be read",
+    "Switch to a not attempted, tunnel list out of date", "Switch to a failed, previous tunnels back on"])
 })
 
 console.log(passed + " passed, " + failed + " failed")

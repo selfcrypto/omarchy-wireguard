@@ -98,6 +98,9 @@ omarchy-shell io.github.selfcrypto.wireguard toggle          # the panel
 
 `up`, `down` and `setDefault` take a name or a UUID from `list`. A name two
 profiles share is refused (`ambiguous name: ...`); pass the UUID instead.
+`on`, `off`, `up` and `down` answer `ok` when the change started, otherwise
+the reason nothing started (`busy`, `already active`, `already connected`,
+`not active`, `no tunnel`). How the change ended comes as a toast.
 
 When NetworkManager does not answer, the panel keeps the last tunnels it
 saw and shows "Status unavailable". Then `status` answers `unavailable`,
@@ -124,10 +127,15 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
 - Deadlines: each operation has a wall-clock limit that covers its whole
   process group (`timeout` runs the helper as a group leader and signals the
   group, then kills it). Discovery 10 s, byte counters 5 s, exit IP 10 s, a
-  switch 95 s plus 40 s per extra tunnel, a disconnect 20 s plus 15 s per
-  tunnel, toasts 15 s.
+  switch 95 s plus 40 s per other WireGuard profile the panel knows (at
+  least one), a disconnect 20 s plus 15 s per tunnel, toasts 15 s.
   Inside the helper every `nmcli` call has its own `timeout`, so a switch
   ends by itself before its deadline.
+- The tunnels a switch takes down are read from NetworkManager by the helper
+  itself, under its lock: every active WireGuard connection but the new one,
+  whatever the panel last saw. When that query fails, or finds more tunnels
+  than the panel's deadline was computed for, nothing changes and the toast
+  says the switch was not attempted.
 - A switch brings the new tunnel up only once NetworkManager reports every
   previous tunnel down, and reports success only when the new one is active
   and the previous ones are not.

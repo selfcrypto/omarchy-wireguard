@@ -19,8 +19,10 @@
 #                  sleeps 2 s, then succeeds
 #   FAIL_DOWN      `down` exits 10, profile stays up
 #   DOWN_GONE      `down` exits 10, profile goes down anyway
-# FAIL_QUERY=1 makes `connection show --active` fail, FAIL_LIST=1 the
-# discovery query. LIST_OUT is the discovery output, PEERS_OUT every
+# FAIL_QUERY=1 makes `connection show --active` fail, FAIL_QUERY_AFTER=N
+# every such query after the Nth, FAIL_LIST=1 the discovery query.
+# NON_WG_ACTIVE is added to the active query's answer as it is (another
+# connection type). LIST_OUT is the discovery output, PEERS_OUT every
 # profile's `wireguard.peers`.
 #
 #   sh tests/wg-helper-test.sh      exit 0 when every case passes, 1 otherwise
@@ -36,9 +38,16 @@ mkdir "$tmp/bin"
 cat > "$tmp/bin/nmcli" <<'EOF'
 #!/bin/sh
 case "$*" in
-  *"connection show --active"*)
+  "-t -f UUID,TYPE connection show --active")
     [ -n "${FAIL_QUERY:-}" ] && exit 1
-    cat "$NMCLI_STATE"; exit 0 ;;
+    if [ -n "${FAIL_QUERY_AFTER:-}" ]; then
+      n=$(($(cat "$NMCLI_STATE.queries" 2>/dev/null || echo 0) + 1))
+      echo "$n" > "$NMCLI_STATE.queries"
+      [ "$n" -gt "$FAIL_QUERY_AFTER" ] && exit 1
+    fi
+    sed 's/$/:wireguard/' "$NMCLI_STATE"
+    [ -z "${NON_WG_ACTIVE:-}" ] || printf '%s\n' "$NON_WG_ACTIVE"
+    exit 0 ;;
   "-t -f UUID,TYPE,ACTIVE,TIMESTAMP,DEVICE,NAME connection show")
     [ -n "${FAIL_LIST:-}" ] && exit 10
     printf '%s\n' "$LIST_OUT"; exit 0 ;;
@@ -102,11 +111,14 @@ knobs() {
   FAIL_UP=${FAIL_UP:-} UP_NOT_ACTIVE=${UP_NOT_ACTIVE:-} SLOW_UP=${SLOW_UP:-} LAG_UP=${LAG_UP:-}
   FAIL_DOWN=${FAIL_DOWN:-} DOWN_GONE=${DOWN_GONE:-} FAIL_QUERY=${FAIL_QUERY:-}
   UP_ERROR_ACTIVE=${UP_ERROR_ACTIVE:-} STUBBORN_UP=${STUBBORN_UP:-}
+  FAIL_QUERY_AFTER=${FAIL_QUERY_AFTER:-} NON_WG_ACTIVE=${NON_WG_ACTIVE:-}
   export FAIL_UP UP_NOT_ACTIVE SLOW_UP LAG_UP FAIL_DOWN DOWN_GONE FAIL_QUERY UP_ERROR_ACTIVE STUBBORN_UP
+  export FAIL_QUERY_AFTER NON_WG_ACTIVE
+  rm -f "$NMCLI_STATE.queries"
 }
 reset_knobs() {
   FAIL_UP='' UP_NOT_ACTIVE='' SLOW_UP='' LAG_UP='' FAIL_DOWN='' DOWN_GONE='' FAIL_QUERY=''
-  UP_ERROR_ACTIVE='' STUBBORN_UP=''
+  UP_ERROR_ACTIVE='' STUBBORN_UP='' FAIL_QUERY_AFTER='' NON_WG_ACTIVE=''
 }
 
 # Sets the active profiles, e.g. `active B C`.
@@ -153,47 +165,47 @@ active; FAIL_UP="|A|"
 check "plain connect fails, target taken down" 1 "$(up A; dn A)" "" -- up "$A"
 
 active B C
-check "switch ok" 0 "$(dn B; dn C; up A)" "A" -- up "$A" "$B" "$C"
+check "switch ok" 0 "$(dn B; dn C; up A)" "A" -- up --exclusive --max-others 2 "$A"
 
 active B; FAIL_UP="|A|"
-check "switch fails, restore works" 3 "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"
+check "switch fails, restore works" 3 "$(dn B; up A; dn A; up B)" "B" -- up --exclusive --max-others 1 "$A"
 
 active B C; FAIL_UP="|A|"
 check "switch fails, two others restored in order" 3 \
-  "$(dn B; dn C; up A; dn A; up B; up C)" "BC" -- up "$A" "$B" "$C"
+  "$(dn B; dn C; up A; dn A; up B; up C)" "BC" -- up --exclusive --max-others 2 "$A"
 
 active B; FAIL_UP="|A|B|"
-check "switch fails, restore fails" 4 "$(dn B; up A; dn A; up B)" "" -- up "$A" "$B"
+check "switch fails, restore fails" 4 "$(dn B; up A; dn A; up B)" "" -- up --exclusive --max-others 1 "$A"
 
 active B C; FAIL_UP="|A|C|"
 check "switch fails, one of two restores fails, both tried" 4 \
-  "$(dn B; dn C; up A; dn A; up B; up C)" "B" -- up "$A" "$B" "$C"
+  "$(dn B; dn C; up A; dn A; up B; up C)" "B" -- up --exclusive --max-others 2 "$A"
 
 # Exclusive switching: a previous tunnel that is still up after its down
 # stops the switch before the target is touched, and the others come back.
 active B; FAIL_DOWN="|B|"
-check "previous tunnel stays up: target not activated, 3" 3 "$(dn B)" "B" -- up "$A" "$B"
+check "previous tunnel stays up: target not activated, 3" 3 "$(dn B)" "B" -- up --exclusive --max-others 1 "$A"
 
 active B C; FAIL_DOWN="|B|"
 check "one of two previous stays up: the other comes back, 3" 3 \
-  "$(dn B; dn C; up C)" "BC" -- up "$A" "$B" "$C"
+  "$(dn B; dn C; up C)" "BC" -- up --exclusive --max-others 2 "$A"
 
 active B C; FAIL_DOWN="|B|"; UP_NOT_ACTIVE="|C|"
 check "one previous stays up, the other does not come back: 4" 4 \
-  "$(dn B; dn C; up C)" "B" -- up "$A" "$B" "$C"
+  "$(dn B; dn C; up C)" "B" -- up --exclusive --max-others 2 "$A"
 
-active B; FAIL_QUERY=1; FAIL_DOWN="|B|"
-check "query fails and a down fails: target not activated, 4" 4 "$(dn B; up B)" "B" -- up "$A" "$B"
+active B; FAIL_QUERY_AFTER=1; FAIL_DOWN="|B|"
+check "later query fails and a down fails: target not activated, 4" 4 "$(dn B; up B)" "B" -- up --exclusive --max-others 1 "$A"
 
 active B; FAIL_UP="|A|"; DOWN_GONE="|B|"
 check "other whose down errored but went down is restored" 3 \
-  "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"
+  "$(dn B; up A; dn A; up B)" "B" -- up --exclusive --max-others 1 "$A"
 
 # A failed target that stays active is reported as such (5) and the
 # previous tunnels stay down, so two gateways are never up together.
 active B; UP_ERROR_ACTIVE="|A|"; FAIL_DOWN="|A|"
 check "failed target cannot be taken down: previous left down, 5" 5 \
-  "$(dn B; up A; dn A)" "A" -- up "$A" "$B"
+  "$(dn B; up A; dn A)" "A" -- up --exclusive --max-others 1 "$A"
 
 active; UP_ERROR_ACTIVE="|A|"; FAIL_DOWN="|A|"
 check "failed target cannot be taken down, nothing before: 5" 5 "$(up A; dn A)" "A" -- up "$A"
@@ -202,25 +214,57 @@ active; FAIL_QUERY=1; UP_ERROR_ACTIVE="|A|"; FAIL_DOWN="|A|"
 check "query fails and the failed target's down fails: 5" 5 "$(up A; dn A)" "A" -- up "$A"
 
 active B; UP_ERROR_ACTIVE="|A|"
-check "failed target that came up is taken down: 3" 3 "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"
+check "failed target that came up is taken down: 3" 3 "$(dn B; up A; dn A; up B)" "B" -- up --exclusive --max-others 1 "$A"
 
 active B; UP_NOT_ACTIVE="|A|"
 check "up returns 0 but target not active: restore" 3 \
-  "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"
+  "$(dn B; up A; dn A; up B)" "B" -- up --exclusive --max-others 1 "$A"
 
 active B; FAIL_UP="|A|"; UP_NOT_ACTIVE="|B|"
 check "restore up returns 0 but other not active: 4" 4 \
-  "$(dn B; up A; dn A; up B)" "" -- up "$A" "$B"
+  "$(dn B; up A; dn A; up B)" "" -- up --exclusive --max-others 1 "$A"
 
 active; FAIL_UP="|A|"
-check "other not active before is left alone" 1 "$(up A; dn A)" "" -- up "$A" "$B"
+check "other not active before is left alone" 1 "$(up A; dn A)" "" -- up --exclusive --max-others 1 "$A"
+
+active B; FAIL_QUERY_AFTER=1
+check "later queries fail, switch ok trusted" 0 "$(dn B; up A)" "A" -- up --exclusive --max-others 1 "$A"
+
+active B; FAIL_QUERY_AFTER=1; FAIL_UP="|A|"
+check "later queries fail, failed switch restores and cannot verify: 4" 4 \
+  "$(dn B; up A; dn A; up B)" "B" -- up --exclusive --max-others 1 "$A"
+
+# The panel no longer passes the previous tunnels: in exclusive mode the
+# helper reads them itself under the lock (finding 1 of the second Codex
+# review). The panel's list said nothing was active, B was.
+active B
+check "stale empty list, B active: B taken down first, then A" 0 "$(dn B; up A)" "A" \
+  -- up --exclusive --max-others 1 "$A"
+
+active B; FAIL_UP="|A|"
+check "stale empty list, A fails: B restored, 3" 3 "$(dn B; up A; dn A; up B)" "B" \
+  -- up --exclusive --max-others 1 "$A"
 
 active B; FAIL_QUERY=1
-check "query fails, switch ok trusted" 0 "$(dn B; up A)" "A" -- up "$A" "$B"
+check "active query fails: nothing changed, 6" 6 "" "B" -- up --exclusive --max-others 1 "$A"
 
-active B; FAIL_QUERY=1; FAIL_UP="|A|"
-check "query fails, failed switch restores and cannot verify: 4" 4 \
-  "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"
+active B C
+check "more previous tunnels than --max-others: nothing changed, 7" 7 "" "BC" \
+  -- up --exclusive --max-others 1 "$A"
+
+active B; NON_WG_ACTIVE="eeeeeeee-0000-4000-8000-00000000000e:802-3-ethernet"
+check "another connection type is not a previous tunnel" 0 "$(dn B; up A)" "A" \
+  -- up --exclusive --max-others 1 "$A"
+
+active B
+check "plain up leaves the other tunnels alone" 0 "$(up A)" "AB" -- up "$A"
+
+active
+check "--max-others 0 is refused" 65 "" "" -- up --exclusive --max-others 0 "$A"
+check "--max-others 32 is refused" 65 "" "" -- up --exclusive --max-others 32 "$A"
+check "--max-others with a leading zero is refused" 65 "" "" -- up --exclusive --max-others 01 "$A"
+check "up with two UUIDs is refused" 64 "" "" -- up "$A" "$B"
+check "--exclusive without --max-others is refused" 64 "" "" -- up --exclusive "$A"
 
 active
 check "a name instead of a UUID is refused" 65 "" "" -- up "wg one"
@@ -282,7 +326,7 @@ else echo "FAIL - list keeps two profiles with one name, by UUID"; echo "       
 LIST_OUT=''
 
 active A
-check "second of two same-name profiles is addressed by its UUID" 0 "$(dn A; up B)" "B" -- up "$B" "$A"
+check "second of two same-name profiles is addressed by its UUID" 0 "$(dn A; up B)" "B" -- up --exclusive --max-others 1 "$B"
 
 # The supervising timeout fires while the target's up hangs. The trap kills
 # the step and restores in its own process group; the outer exit is 124.
@@ -294,7 +338,7 @@ wait_state() {
 }
 
 active B; SLOW_UP="|A|"; knobs; : > "$NMCLI_LOG"
-timeout -k 3 1 sh "$helper" up "$A" "$B" >/dev/null 2>&1; rc=$?
+timeout -k 3 1 sh "$helper" up --exclusive --max-others 1 "$A" >/dev/null 2>&1; rc=$?
 wait_state B
 verdict "deadline mid-switch: previous tunnel restored" 124 "$rc" "$(dn B; up A; dn A; up B)" "B"
 
@@ -304,7 +348,7 @@ verdict "deadline mid-switch: previous tunnel restored" 124 "$rc" "$(dn B; up A;
 # (what the panel does once its process is gone) exits 75 and touches
 # nothing; without the lock it brought A up and the restore then B: AB.
 active B; SLOW_UP="|A|"; LAG_UP="|B|"; knobs; : > "$NMCLI_LOG"
-timeout -k 3 1 sh "$helper" up "$A" "$B" >/dev/null 2>&1; rc=$?
+timeout -k 3 1 sh "$helper" up --exclusive --max-others 1 "$A" >/dev/null 2>&1; rc=$?
 reset_knobs; knobs
 sh "$helper" up "$A" >/dev/null 2>&1; rc2=$?
 [ "$rc" -eq 137 ] || rc2=$((rc + 1000))
@@ -323,7 +367,7 @@ flock "$lockf" sleep 2 &
 holder=$!
 i=0; while flock -n "$lockf" true && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 active B
-check "lock held elsewhere: up exits 75, nothing touched" 75 "" "B" -- up "$A" "$B"
+check "lock held elsewhere: up exits 75, nothing touched" 75 "" "B" -- up --exclusive --max-others 1 "$A"
 active B
 check "lock held elsewhere: down exits 75, nothing touched" 75 "" "B" -- down "$B"
 LIST_OUT="$B:wireguard:yes:1700000000:wg0:b"
@@ -343,7 +387,7 @@ verdict "no XDG_RUNTIME_DIR: lock under ~/.cache, down works" 0 "$rc" "$(dn B)" 
 # TERM straight to the helper: it survives, waits for the restore and exits
 # with the verified code.
 active B; SLOW_UP="|A|"; knobs; : > "$NMCLI_LOG"
-sh "$helper" up "$A" "$B" >/dev/null 2>&1 &
+sh "$helper" up --exclusive --max-others 1 "$A" >/dev/null 2>&1 &
 pid=$!
 sleep 1
 kill -TERM "$pid"
@@ -356,7 +400,7 @@ verdict "TERM to the helper mid-switch: restored, exit 3" 3 "$rc" "$(dn B; up A;
 # active profile once the 2 s it would have slept are over. Under dash,
 # `kill -KILL -- -PGID` fails and only the `timeout` died.
 active B; STUBBORN_UP="|A|"; knobs; : > "$NMCLI_LOG"; rm -f "$NMCLI_STATE.pid"
-sh "$helper" up "$A" "$B" >/dev/null 2>&1 &
+sh "$helper" up --exclusive --max-others 1 "$A" >/dev/null 2>&1 &
 pid=$!
 i=0; while [ ! -s "$NMCLI_STATE.pid" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 kill -TERM "$pid"
@@ -367,7 +411,7 @@ verdict "activation that ignores TERM is killed with its group: exit 3" 3 "$rc" 
 
 # BusyBox ash is refused: its `timeout` applet has other exit codes.
 active B; knobs; : > "$NMCLI_LOG"
-BB_ASH_VERSION=1.36.1 sh "$helper" up "$A" "$B" >/dev/null 2>&1; rc=$?
+BB_ASH_VERSION=1.36.1 sh "$helper" up --exclusive --max-others 1 "$A" >/dev/null 2>&1; rc=$?
 verdict "BusyBox ash is refused: 70, nothing touched" 70 "$rc" "" "B"
 
 echo "$pass passed, $failed failed"
