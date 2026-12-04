@@ -1,9 +1,12 @@
 #!/bin/sh
 # Tests for `wg-helper.sh up`, `down`, `list` and the restore after a signal.
 # A fake nmcli goes first on PATH. It keeps the active connections in a state
-# file (one UUID per line), logs every `connection up|down` argv (each
-# argument in <>) and answers `connection show --active` and the discovery
-# query. The real nmcli is never called, so nothing touches this machine's
+# file (one per line: UUID when activated, UUID:STATE in any other state),
+# logs every `connection up|down` argv (each argument in <>) and answers
+# `connection show --active` and the discovery query. Like NetworkManager it
+# lists a connection in --active in every state from activating to
+# deactivating; it also answers the UUID,TYPE query of 1.3.3, so the test
+# can run against that helper (WG_HELPER=path). The real nmcli is never called, so nothing touches this machine's
 # network. XDG_RUNTIME_DIR points into the test's own directory, so the
 # helper's lock is the test's and never the panel's. TMPDIR too, so no
 # file of the helper can hide among others.
@@ -17,8 +20,13 @@
 #   LAG_UP         `up` sleeps 4 s first, then succeeds
 #   STUBBORN_UP    `up` ignores TERM, writes its PID to $NMCLI_STATE.pid,
 #                  sleeps 2 s, then succeeds
+#   UP_ACTIVATING  `up` exits 0, profile left "activating"
 #   FAIL_DOWN      `down` exits 10, profile stays up
 #   DOWN_GONE      `down` exits 10, profile goes down anyway
+#   DOWN_NOOP      `down` exits 0, profile stays up
+#   DOWN_STUCK     `down` exits 3 (nmcli's timeout), profile left "deactivating"
+#   SLOW_DOWN      `down` leaves the profile "deactivating", sleeps 30 s, then
+#                  takes it down; killed in between, it stays "deactivating"
 # FAIL_QUERY=1 makes `connection show --active` fail, FAIL_QUERY_AFTER=N
 # every such query after the Nth, FAIL_LIST=1 the discovery query.
 # NON_WG_ACTIVE is added to the active query's answer as it is (another
@@ -32,7 +40,7 @@
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
-helper="$here/../wg-helper.sh"
+helper=${WG_HELPER:-$here/../wg-helper.sh}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -40,15 +48,20 @@ mkdir "$tmp/bin"
 cat > "$tmp/bin/nmcli" <<'EOF'
 #!/bin/sh
 case "$*" in
-  "-t -f UUID,TYPE connection show --active")
+  "-t -f UUID,TYPE,STATE connection show --active"|"-t -f UUID,TYPE connection show --active")
     [ -n "${FAIL_QUERY:-}" ] && exit 1
     if [ -n "${FAIL_QUERY_AFTER:-}" ]; then
       n=$(($(cat "$NMCLI_STATE.queries" 2>/dev/null || echo 0) + 1))
       echo "$n" > "$NMCLI_STATE.queries"
       [ "$n" -gt "$FAIL_QUERY_AFTER" ] && exit 1
     fi
-    sed 's/$/:wireguard/' "$NMCLI_STATE"
-    [ -z "${NON_WG_ACTIVE:-}" ] || printf '%s\n' "$NON_WG_ACTIVE"
+    if [ "$3" = UUID,TYPE,STATE ]; then
+      sed 's/^\([^:]*\)$/\1:activated/; s/^\([^:]*\):/\1:wireguard:/' "$NMCLI_STATE"
+      [ -z "${NON_WG_ACTIVE:-}" ] || printf '%s:activated\n' "$NON_WG_ACTIVE"
+    else
+      sed 's/:.*//; s/$/:wireguard/' "$NMCLI_STATE"
+      [ -z "${NON_WG_ACTIVE:-}" ] || printf '%s\n' "$NON_WG_ACTIVE"
+    fi
     exit 0 ;;
   "-t -f UUID,TYPE,ACTIVE,TIMESTAMP,DEVICE,NAME connection show")
     [ -n "${FAIL_LIST:-}" ] && exit 10
@@ -61,7 +74,8 @@ printf '\n' >> "$NMCLI_LOG"
 eval "u=\${$#}"
 l="|$(printf '%s' "$u" | cut -c1 | tr a-f A-F)|"
 has() { case "$1" in *"$l"*) return 0 ;; esac; return 1; }
-drop() { grep -vixF "$u" "$NMCLI_STATE" > "$NMCLI_STATE.new"; mv "$NMCLI_STATE.new" "$NMCLI_STATE"; }
+drop() { grep -vi "^$u" "$NMCLI_STATE" > "$NMCLI_STATE.new"; mv "$NMCLI_STATE.new" "$NMCLI_STATE"; }
+mark() { drop; printf '%s%s\n' "$u" "$1" >> "$NMCLI_STATE"; }
 case "$4" in
   up)
     has "${SLOW_UP:-}" && sleep 30
@@ -69,7 +83,8 @@ case "$4" in
     if has "${STUBBORN_UP:-}"; then trap '' TERM; echo $$ > "$NMCLI_STATE.pid"; sleep 2; fi
     has "${FAIL_UP:-}" && exit 4
     has "${UP_NOT_ACTIVE:-}" && exit 0
-    grep -qixF "$u" "$NMCLI_STATE" || printf '%s\n' "$u" >> "$NMCLI_STATE"
+    has "${UP_ACTIVATING:-}" && { mark :activating; exit 0; }
+    mark ''
     has "${UP_ERROR_ACTIVE:-}" && exit 4
     exit 0 ;;
   down)
@@ -78,6 +93,9 @@ case "$4" in
       setsid) setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > "$NMCLI_STATE.linger" ;;
     esac
     has "${FAIL_DOWN:-}" && exit 10
+    has "${DOWN_NOOP:-}" && exit 0
+    has "${DOWN_STUCK:-}" && { mark :deactivating; exit 3; }
+    if has "${SLOW_DOWN:-}"; then mark :deactivating; sleep 30; fi
     drop
     has "${DOWN_GONE:-}" && exit 10
     exit 0 ;;
@@ -107,8 +125,9 @@ id() { printf '%s-0000-4000-8000-00000000000%s' "$(printf '%s' "$1" | tr A-F a-f
 A=$(id A) B=$(id B) C=$(id C)
 up() { printf '<-w><20><connection><up><uuid><%s>\n' "$(id "$1")"; }
 dn() { printf '<-w><10><connection><down><uuid><%s>\n' "$(id "$1")"; }
-# The state file as a sorted line of letters.
-state() { cut -c1 "$NMCLI_STATE" | tr a-f A-F | sort | tr -d '\n'; }
+# The state file as a sorted line of letters, a "~" after one that is listed
+# but not activated.
+state() { sed -e 's/^\(.\)[^:]*:.*/\1~/' -e 's/^\(.\)[^~]*$/\1/' "$NMCLI_STATE" | tr a-f A-F | sort | tr -d '\n'; }
 
 failed=0
 pass=0
@@ -118,19 +137,25 @@ knobs() {
   FAIL_DOWN=${FAIL_DOWN:-} DOWN_GONE=${DOWN_GONE:-} FAIL_QUERY=${FAIL_QUERY:-}
   UP_ERROR_ACTIVE=${UP_ERROR_ACTIVE:-} STUBBORN_UP=${STUBBORN_UP:-}
   FAIL_QUERY_AFTER=${FAIL_QUERY_AFTER:-} NON_WG_ACTIVE=${NON_WG_ACTIVE:-} SPAWN_LINGER=${SPAWN_LINGER:-}
+  UP_ACTIVATING=${UP_ACTIVATING:-} DOWN_NOOP=${DOWN_NOOP:-} DOWN_STUCK=${DOWN_STUCK:-} SLOW_DOWN=${SLOW_DOWN:-}
   export FAIL_UP UP_NOT_ACTIVE SLOW_UP LAG_UP FAIL_DOWN DOWN_GONE FAIL_QUERY UP_ERROR_ACTIVE STUBBORN_UP
-  export FAIL_QUERY_AFTER NON_WG_ACTIVE SPAWN_LINGER
+  export FAIL_QUERY_AFTER NON_WG_ACTIVE SPAWN_LINGER UP_ACTIVATING DOWN_NOOP DOWN_STUCK SLOW_DOWN
   rm -f "$NMCLI_STATE.queries"
 }
 reset_knobs() {
   FAIL_UP='' UP_NOT_ACTIVE='' SLOW_UP='' LAG_UP='' FAIL_DOWN='' DOWN_GONE='' FAIL_QUERY=''
   UP_ERROR_ACTIVE='' STUBBORN_UP='' FAIL_QUERY_AFTER='' NON_WG_ACTIVE='' SPAWN_LINGER=''
+  UP_ACTIVATING='' DOWN_NOOP='' DOWN_STUCK='' SLOW_DOWN=''
 }
 
-# Sets the active profiles, e.g. `active B C`.
+# Sets the active profiles, e.g. `active B C`; `C~` lists C as deactivating.
 active() {
   : > "$NMCLI_STATE"
-  for x in "$@"; do id "$x" >> "$NMCLI_STATE"; printf '\n' >> "$NMCLI_STATE"; done
+  for x in "$@"; do
+    id "${x%\~}" >> "$NMCLI_STATE"
+    [ "$x" = "${x%\~}" ] || printf ':deactivating' >> "$NMCLI_STATE"
+    printf '\n' >> "$NMCLI_STATE"
+  done
 }
 
 verdict() {
@@ -206,8 +231,8 @@ active B C; FAIL_DOWN="|B|"; UP_NOT_ACTIVE="|C|"
 check "one previous stays up, the other does not come back: 4" 4 \
   "$(dn B; dn C; up C)" "B" -- up --exclusive --max-others 2 "$A"
 
-active B; FAIL_QUERY_AFTER=1; FAIL_DOWN="|B|"
-check "later query fails and a down fails: target not activated, 4" 4 "$(dn B; up B)" "B" -- up --exclusive --max-others 1 "$A"
+active B; FAIL_QUERY_AFTER=1; FAIL_DOWN="|B|"; want_out="-$B"
+check "later query fails and a down fails: target not activated, 8" 8 "$(dn B; up B)" "B" -- up --exclusive --max-others 1 "$A"
 
 active B; FAIL_UP="|A|"; DOWN_GONE="|B|"
 check "other whose down errored but went down is restored" 3 \
@@ -223,7 +248,7 @@ active; UP_ERROR_ACTIVE="|A|"; FAIL_DOWN="|A|"
 check "failed target cannot be taken down, nothing before: 5" 5 "$(up A; dn A)" "A" -- up "$A"
 
 active; FAIL_QUERY=1; UP_ERROR_ACTIVE="|A|"; FAIL_DOWN="|A|"
-check "query fails and the failed target's down fails: 5" 5 "$(up A; dn A)" "A" -- up "$A"
+check "query fails and the failed target's down fails: 8" 8 "$(up A; dn A)" "A" -- up "$A"
 
 active B; UP_ERROR_ACTIVE="|A|"
 check "failed target that came up is taken down: 3" 3 "$(dn B; up A; dn A; up B)" "B" -- up --exclusive --max-others 1 "$A"
@@ -239,12 +264,30 @@ check "restore up returns 0 but other not active: 4" 4 \
 active; FAIL_UP="|A|"
 check "other not active before is left alone" 1 "$(up A; dn A)" "" -- up --exclusive --max-others 1 "$A"
 
-active B; FAIL_QUERY_AFTER=1
-check "later queries fail, switch ok trusted" 0 "$(dn B; up A)" "A" -- up --exclusive --max-others 1 "$A"
+# A query that fails is never read as success (reviewer round on 1.3.3,
+# finding 1 and the same pattern elsewhere): exit 8, nothing claimed.
+active B; FAIL_QUERY_AFTER=1; want_out="-$B"
+check "check after the downs fails: target not touched, B back, 8" 8 "$(dn B; up B)" "B" \
+  -- up --exclusive --max-others 1 "$A"
 
-active B; FAIL_QUERY_AFTER=1; FAIL_UP="|A|"; want_out="-$B"
-check "later queries fail, failed switch restores and cannot verify: 4" 4 \
-  "$(dn B; up A; dn A; up B)" "B" -- up --exclusive --max-others 1 "$A"
+active B; FAIL_QUERY_AFTER=1; DOWN_NOOP="|B|"; want_out="-$B"
+check "B's down says 0 but B stays up, check fails: A never up, 8" 8 "$(dn B; up B)" "B" \
+  -- up --exclusive --max-others 1 "$A"
+
+active B; FAIL_QUERY_AFTER=2; want_out="-$B"
+check "switch: A up, the final query fails: 8, not 0" 8 "$(dn B; up A)" "A" \
+  -- up --exclusive --max-others 1 "$A"
+
+active; FAIL_QUERY=1; want_out=""
+check "plain up: A up, the final query fails: 8, not 0" 8 "$(up A)" "A" -- up "$A"
+
+active B; FAIL_QUERY_AFTER=2; FAIL_UP="|A|"; want_out="-$B"
+check "A fails, query after its down fails: B left down, 8" 8 \
+  "$(dn B; up A; dn A)" "" -- up --exclusive --max-others 1 "$A"
+
+active; FAIL_QUERY=1; UP_ERROR_ACTIVE="|A|"; DOWN_NOOP="|A|"; want_out=""
+check "A fails, its down says 0 but A stays up, query fails: 8, not 1" 8 \
+  "$(up A; dn A)" "A" -- up "$A"
 
 # The panel no longer passes the previous tunnels: in exclusive mode the
 # helper reads them itself under the lock (finding 1 of the second Codex
@@ -297,6 +340,26 @@ check "down errors but tunnel went down: ok" 0 "$(dn B)" "" -- down "$B"
 
 active B; FAIL_DOWN="|B|"
 check "down fails and tunnel stays up: 1" 1 "$(dn B)" "B" -- down "$B"
+
+active B; FAIL_QUERY=1; DOWN_NOOP="|B|"
+check "down says 0, B stays up, the query fails: 8, not 0" 8 "$(dn B)" "B" -- down "$B"
+
+active B; DOWN_STUCK="|B|"
+check "down leaves B deactivating: 1, not 0" 1 "$(dn B)" "B~" -- down "$B"
+
+# Listed is not up (reviewer round on 1.3.3, finding 2): NetworkManager
+# lists a connection in --active while it activates and deactivates.
+active B; DOWN_STUCK="|B|"; want_out="+$B"
+check "B left deactivating: switch stopped, B brought back up, 3" 3 "$(dn B; up B)" "B" \
+  -- up --exclusive --max-others 1 "$A"
+
+active B; UP_ACTIVATING="|A|"; want_out="+$B"
+check "A only activating after its up: not a success, restored, 3" 3 \
+  "$(dn B; up A; dn A; up B)" "B" -- up --exclusive --max-others 1 "$A"
+
+active B C~; FAIL_UP="|A|"; want_out="+$B"
+check "deactivating C is taken down but not restored" 3 \
+  "$(dn B; dn C; up A; dn A; up B)" "B" -- up --exclusive --max-others 2 "$A"
 
 # list_check NAME WANT_EXIT WANT_OUTPUT: `wg-helper.sh list` against LIST_OUT.
 list_check() {
@@ -412,6 +475,16 @@ sleep 1
 kill -TERM "$pid"
 wait "$pid"; rc=$?
 verdict "TERM to the helper mid-switch: restored, exit 3" 3 "$rc" "$(dn B; up A; dn A; up B)" "B"
+
+# TERM while B deactivates (a cancelled switch): the restore finds B
+# deactivating, which is not restored, and brings it back up.
+active B; SLOW_DOWN="|B|"; knobs; : > "$NMCLI_LOG"
+sh "$helper" up --exclusive --max-others 1 "$A" >/dev/null 2>&1 &
+pid=$!
+i=0; while [ "$(state)" != "B~" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+kill -TERM "$pid"
+wait "$pid"; rc=$?
+verdict "TERM while B deactivates: B brought back up, 3" 3 "$rc" "$(dn B; dn A; up B)" "B"
 
 # The activation ignores TERM. The trap kills the step's whole process
 # group, not only its `timeout`, so the activation never lands after the
