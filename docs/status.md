@@ -8,14 +8,14 @@ Budget 15 KB.
 | Thing | State |
 |---|---|
 | Released | 1.3.0 (`a7e1b5e`), verified on the marketplace (#12623, approved 2026-10-26) |
-| In review | 1.3.2 (tag `v1.3.2`), `[Verify]` #15658 open since 2026-11-22 and retargeted from 1.3.1 on 2026-12-03, after a reviewer found that a failed exclusive switch left the previous tunnel down |
-| `main` on GitHub | 1.3.2, tag `v1.3.2` |
-| Branch `fix/uuid-and-interrupted-switch` | Profiles by UUID, a restore that survives a deadline or a signal, the previous tunnels read by the helper under its lock; answer to the second review of #15658; not pushed, no version bump |
+| In review | 1.3.3 (tag `v1.3.3`), `[Verify]` #15658 open since 2026-11-22, retargeted on 2026-12-04 after the reviewer's second round on 1.3.2 (an interrupted switch, connection changes by display name) |
+| `main` on GitHub | 1.3.3, tag `v1.3.3` |
+| Checked live | Helper level with real NetworkManager on 2026-12-04: `list`, plain `up`, `up --exclusive` both ways, a failed switch with a throwaway `ifname lo` profile (exit 3, previous tunnel back), exit 7 with more tunnels than expected, `down`, exit 1 with nothing before. Not checked in the shell: the screen was locked during the release |
 | Installed copy | 1.3.0 plus the 1.3.1 working files (`AccentSwitch.qml`, `Panel.qml`) copied in; `omarchy plugin update` after approval |
 
 ## Pending
 
-- Branch `fix/uuid-and-interrupted-switch`: every finding of both Codex reviews is fixed. Next the helper live check (`docs/runbooks/testing.md`: `up --exclusive`, a failed switch with a throwaway `ifname lo` profile), then the live check in the shell (two profiles with one name, a failed switch, IPC `up` with a shared name, a second action while a restore runs, a switch with the panel open shows "checking…" and then the new exit IP), version, tag and retarget #15658 (decision "Profiles by UUID, restore from state and through signals").
+- Live check in the shell for 1.3.3 (`docs/runbooks/testing.md`): two profiles with one name, a failed switch, IPC `up` with a shared name, a second action while a restore runs, a switch with the panel open.
 - Approval of `[Verify]` #15658, then `omarchy plugin update io.github.selfcrypto.wireguard`. Push nothing without asking.
 
 ## Done
