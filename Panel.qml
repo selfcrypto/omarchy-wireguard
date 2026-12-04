@@ -50,6 +50,9 @@ Panel {
   // Straight from NetworkManager: [{ uuid, name, active, iface, host, since }].
   property var tunnels: []
   property bool discovered: false
+  // The last discovery failed (nmcli error, deadline, unreadable reply):
+  // `tunnels` is the last good snapshot and may be out of date.
+  property bool listFailed: false
 
   // Limits, mirrored in wg-helper.sh: what is accepted from the helper and
   // what is handed to text sinks and IPC callers.
@@ -304,7 +307,7 @@ Panel {
   // Bounded by construction (at most maxProfiles entries of capped fields);
   // the hard ceiling is there so no reply can grow past it regardless.
   function tunnelsJson() {
-    return clipIpc(JSON.stringify({ exclusive: exclusive, defaultTunnel: defaultName, defaultUuid: defaultUuid,
+    return clipIpc(JSON.stringify({ exclusive: exclusive, stale: listFailed, defaultTunnel: defaultName, defaultUuid: defaultUuid,
       active: activeNames, activeUuids: activeUuids, tunnels: tunnels }))
   }
   function clipIpc(s) { return s.length > maxIpcChars ? s.slice(0, maxIpcChars) : s }
@@ -320,10 +323,10 @@ Panel {
       waitForEnd: true
       onStreamFinished: {
         var raw = String(text)
-        if (raw.length > root.maxIpcChars * 2) { root.busy = false; return }
+        if (raw.length > root.maxIpcChars * 2) { root.listFailed = true; root.busy = false; return }
         var parsed
-        try { parsed = JSON.parse(raw) } catch (e) { root.busy = false; return }
-        if (!Array.isArray(parsed)) { root.busy = false; return }
+        try { parsed = JSON.parse(raw) } catch (e) { root.listFailed = true; root.busy = false; return }
+        if (!Array.isArray(parsed)) { root.listFailed = true; root.busy = false; return }
         var list = []
         for (var i = 0; i < parsed.length && list.length < root.maxProfiles; i++) {
           var e = parsed[i]
@@ -342,6 +345,7 @@ Panel {
         var previous = root.activeUuid
         root.tunnels = list
         root.discovered = true
+        root.listFailed = false
         if (root.activeUuid !== previous) {
           root.resetLiveStats()
           if (root.opened) {
@@ -352,6 +356,9 @@ Panel {
         root.busy = false
       }
     }
+    // A failed helper prints nothing, so the parse above already keeps the
+    // snapshot; this covers a reply cut short by a kill.
+    onExited: (exitCode, exitStatus) => { if (exitCode !== 0 || exitStatus !== 0) root.listFailed = true }
   }
 
   Process {
@@ -453,10 +460,11 @@ Panel {
     function hide(): void { root.close() }
     function toggle(): void { root.toggle() }
     function refresh(): string { root.refresh(); return "ok" }
-    function status(): string { return root.connected ? root.clipIpc(root.activeNames.join(",")) : "disconnected" }
+    function status(): string { return root.listFailed ? "unavailable" : (root.connected ? root.clipIpc(root.activeNames.join(",")) : "disconnected") }
     function list(): string { return root.tunnelsJson() }
     function on(): string { if (!root.connected) root.connectTo(root.defaultUuid); return "ok" }
-    function off(): string { root.disconnectAll(); return "ok" }
+    // A stale snapshot with nothing active cannot say what to bring down.
+    function off(): string { if (root.listFailed && !root.connected) return "unavailable"; root.disconnectAll(); return "ok" }
     // NAME is a UUID or a name; an unknown or shared name is refused.
     function up(name: string): string { var r = root.resolveTunnel(name); if (r.error) return r.error; root.connectTo(r.uuid); return "ok" }
     function down(name: string): string { var r = root.resolveTunnel(name); if (r.error) return r.error; root.disconnectFrom(r.uuid); return "ok" }
@@ -560,7 +568,8 @@ Panel {
     text: "󰖂"
     active: root.connected
     activeColor: root.accent
-    tooltipText: root.connected
+    tooltipText: root.listFailed ? "WireGuard: status unavailable"
+      : root.connected
       ? "WireGuard: " + root.labels(root.activeNames)
       : (root.defaultUuid !== ""
         ? "WireGuard: disconnected · right-click → " + root.label(root.defaultName)
@@ -604,6 +613,7 @@ Panel {
           width: parent.width
           title: "WireGuard"
           meta: root.busy ? "Working…"
+            : root.listFailed ? "Status unavailable"
             : (root.connected ? "Connected" + root.sinceText : "Disconnected")
           foreground: root.foreground
           fontFamily: root.fontFamily
@@ -799,7 +809,7 @@ Panel {
           Text {
             width: parent.width
             visible: !root.discovered
-            text: "Looking for WireGuard profiles…"
+            text: root.listFailed ? "NetworkManager did not answer" : "Looking for WireGuard profiles…"
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption

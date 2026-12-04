@@ -11,7 +11,8 @@
 #
 # Commands
 #   list                      JSON array of WireGuard profiles known to
-#                             NetworkManager: [{uuid, name, active, iface, host, since}]
+#                             NetworkManager: [{uuid, name, active, iface, host, since}].
+#                             Exit 1 and no output when nmcli fails
 #   stats IFACE               rx and tx byte counters of a kernel interface
 #   ip                        the exit IPv4 address, or nothing
 #   up UUID [OTHER...]        bring the OTHERs that are active down, then UUID
@@ -91,8 +92,10 @@ valid_host() {
 cmd_list() {
   # One nmcli call for identity and state. NAME goes last because nmcli
   # escapes ":" and "\" inside it in terse mode; the fields before it never
-  # contain a colon, so the name is everything after the fifth one.
-  nmcli -t -f UUID,TYPE,ACTIVE,TIMESTAMP,DEVICE,NAME connection show 2>/dev/null \
+  # contain a colon, so the name is everything after the fifth one. A failed
+  # query exits 1 with nothing printed, so it never reads as "no profiles".
+  out=$(nmcli -t -f UUID,TYPE,ACTIVE,TIMESTAMP,DEVICE,NAME connection show 2>/dev/null) || exit 1
+  printf '%s\n' "$out" \
     | head -c "$MAX_LIST_BYTES" \
     | {
       n=0

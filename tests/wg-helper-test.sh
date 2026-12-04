@@ -15,7 +15,8 @@
 #   LAG_UP         `up` sleeps 4 s first, then succeeds
 #   FAIL_DOWN      `down` exits 10, profile stays up
 #   DOWN_GONE      `down` exits 10, profile goes down anyway
-# FAIL_QUERY=1 makes `connection show --active` fail.
+# FAIL_QUERY=1 makes `connection show --active` fail, FAIL_LIST=1 the
+# discovery query.
 #
 #   sh tests/wg-helper-test.sh      exit 0 when every case passes, 1 otherwise
 
@@ -34,6 +35,7 @@ case "$*" in
     [ -n "${FAIL_QUERY:-}" ] && exit 1
     cat "$NMCLI_STATE"; exit 0 ;;
   "-t -f UUID,TYPE,ACTIVE,TIMESTAMP,DEVICE,NAME connection show")
+    [ -n "${FAIL_LIST:-}" ] && exit 10
     printf '%s\n' "$LIST_OUT"; exit 0 ;;
   "-g wireguard.peers connection show uuid "*)
     exit 0 ;;
@@ -220,6 +222,23 @@ check "down errors but tunnel went down: ok" 0 "$(dn B)" "" -- down "$B"
 
 active B; FAIL_DOWN="|B|"
 check "down fails and tunnel stays up: 1" 1 "$(dn B)" "B" -- down "$B"
+
+# list_check NAME WANT_EXIT WANT_OUTPUT: `wg-helper.sh list` against LIST_OUT.
+list_check() {
+  out=$(sh "$helper" list 2>/dev/null); rc=$?
+  if [ "$rc" -eq "$2" ] && [ "$out" = "$3" ]; then echo "ok   - $1"; pass=$((pass + 1))
+  else echo "FAIL - $1: exit $rc (want $2)"; echo "       got:  $out"; echo "       want: $3"; failed=$((failed + 1)); fi
+}
+
+# A failed discovery is not an empty one: exit 1 and nothing on stdout, so
+# the panel keeps its last snapshot.
+active B; LIST_OUT="$B:wireguard:yes:1700000000:wg0:work"; FAIL_LIST=1; export FAIL_LIST
+list_check "discovery query fails: exit 1, no JSON" 1 ""
+FAIL_LIST=''
+LIST_OUT="$C:vpn:no:0::other"
+list_check "no WireGuard profiles: [] and exit 0" 0 "[]"
+LIST_OUT=''
+list_check "no profiles at all: [] and exit 0" 0 "[]"
 
 # Two profiles with one name: discovery keeps both, each with its UUID.
 LIST_OUT="$A:wireguard:yes:1700000000:wg0:work

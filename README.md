@@ -87,8 +87,8 @@ omarchy bar set io.github.selfcrypto.wireguard refreshIntervalSec 5
 ## IPC
 
 ```bash
-omarchy-shell io.github.selfcrypto.wireguard status          # "gateway" or "disconnected"
-omarchy-shell io.github.selfcrypto.wireguard list            # JSON: tunnels with UUIDs, active, default
+omarchy-shell io.github.selfcrypto.wireguard status          # "gateway", "disconnected" or "unavailable"
+omarchy-shell io.github.selfcrypto.wireguard list            # JSON: tunnels with UUIDs, active, default, stale
 omarchy-shell io.github.selfcrypto.wireguard on | off        # default tunnel up / everything down
 omarchy-shell io.github.selfcrypto.wireguard up <name|uuid>
 omarchy-shell io.github.selfcrypto.wireguard down <name|uuid>
@@ -98,6 +98,11 @@ omarchy-shell io.github.selfcrypto.wireguard toggle          # the panel
 
 `up`, `down` and `setDefault` take a name or a UUID from `list`. A name two
 profiles share is refused (`ambiguous name: ...`); pass the UUID instead.
+
+When NetworkManager does not answer, the panel keeps the last tunnels it
+saw and shows "Status unavailable". Then `status` answers `unavailable`,
+`list` carries `"stale": true`, and `off` answers `unavailable` unless the
+last snapshot has a tunnel up.
 
 ## Requirements and dependencies
 
