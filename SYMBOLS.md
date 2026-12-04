@@ -23,7 +23,7 @@ On/off switch with the size and off look of the shell's ToggleSwitch and an
 - property knobInset L31
 - property pad L32
 
-## Panel.qml (1047 lines)
+## Panel.qml (1126 lines)
 WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - property tunnels L51: Straight from NetworkManager: [{ uuid, name, active, iface, host, since }].
 - property discovered L52
@@ -34,140 +34,154 @@ WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - property maxLineChars L62
 - property maxIpcChars L63
 - property maxListChars L72: tests/panel-logic-test.js; 131,072 leaves room for one more field.
-- property helper L74
-- function supervised L76: Every external command: deadline over the whole process group, then KILL.
-- function isIface L80
-- function isHost L81
-- function isUuid L82
-- function isName L83
-- function clip L84
-- function label L85
-- function labels L86
-- property exclusive L87
-- property notifications L88
-- property activeUuids L89
-- property activeNames L94
-- property activeUuid L95
-- property connected L96
-- property defaultUuid L102: switch pointing at nothing; empty or unknown falls back to the first one.
-- property defaultName L109
-- property orderedTunnels L112: are always the one that kicks in.
-- property defaultSaving L118
-- property pendingAction L120: The action in flight, so its toast can report what actually happened.
-- property busy L122
-- property rxBytes L123
-- property txBytes L124
-- property rxRate L125
-- property txRate L126
-- property historyLength L128: Last minute of rates, oldest first, for the traffic graph.
-- property rxHistory L129
-- property txHistory L130
-- property lastSampleMs L131
-- property publicIp L132
-- property ipChecking L133
-- property nowTick L134
-- property connGen L139: moved on, so nothing measured through one route is shown for another.
-- property trafficFor L140
-- property ipFor L141
-- property ipOwed L142
-- property sampleIface L143
-- property foreground L146: Popup colors from the theme; the accent marks a live tunnel.
-- property accent L147
-- property urgent L148
-- property dim L149
-- property fontFamily L150
-- property hoverFill L151
-- property activeInfo L153
-- property connSince L156
-- property hostIsIp L157
-- property ipMismatch L159: The exit IP must be the gateway's address; anything else is wrong.
-- property ipVerified L160
-- property sinceText L161
-- function fmtRate L171
-- function fmtBytes L177
-- function refresh L185
-- function resetLiveStats L187
-- function connectionChanged L199: The active tunnel changed: what was measured belongs to the old route.
-- function isCurrent L207
-- function sampleTraffic L211: samples the current one.
-- function takeTraffic L223: A rate needs both samples from one interface of the current connection.
-- function checkIp L248: `running` true until then).
-- function takeIp L264: The helper prints one canonical IPv4 address or nothing at all.
-- function ipEnded L270
-- function runAction L277
-- function tunnelByUuid L285
-- function nameOf L291
-- function resolveTunnel L295: Returns { uuid } or { error } with the reply for the caller.
-- function isIpLiteral L306: Canonical IPv4 only: four octets 0-255, no leading zeros.
-- function expectedHostFor L310: profile's endpoint is a hostname, which the panel does not verify either.
-- function notifyOutcome L326: the lock (a restore after a deadline, or another panel), so nothing ran.
-- function connectTo L360: came out of the last discovery are ever passed on.
-- function disconnectFrom L376: (8 s): 18 + 15 N in the helper.
-- function disconnectAll L382
-- function togglePower L388
-- function setDefault L394: UUID is stored, so a profile that shares its name stays the default.
-- function listReply L405: so. Zero tunnels always fit (one default name, at most 1,536 characters).
-- function tunnelsJson L412
-- function clipIpc L420: Plain-text replies only; JSON goes through tunnelsJson.
-- component KeyCap L570: A key as printed on the keyboard, for the keys the panel answers to.
-- component TrafficGraph L592: a line, both on one scale so their sizes compare.
+- property maxResultChars L75: (+ or - and a UUID), 30 spaces and the newline.
+- property helper L77
+- function supervised L79: Every external command: deadline over the whole process group, then KILL.
+- function isIface L83
+- function isHost L84
+- function isUuid L85
+- function isName L86
+- function clip L87
+- function label L88
+- function labels L89
+- property exclusive L90
+- property notifications L91
+- property activeUuids L92
+- property activeNames L97
+- property activeUuid L98
+- property connected L99
+- property defaultUuid L105: switch pointing at nothing; empty or unknown falls back to the first one.
+- property defaultName L112
+- property orderedTunnels L115: are always the one that kicks in.
+- property defaultSaving L121
+- property pendingAction L123: The action in flight, so its toast can report what actually happened.
+- property busy L125
+- property rxBytes L126
+- property txBytes L127
+- property rxRate L128
+- property txRate L129
+- property historyLength L131: Last minute of rates, oldest first, for the traffic graph.
+- property rxHistory L132
+- property txHistory L133
+- property lastSampleMs L134
+- property publicIp L135
+- property ipChecking L136
+- property nowTick L137
+- property connGen L142: moved on, so nothing measured through one route is shown for another.
+- property trafficFor L143
+- property ipFor L144
+- property ipOwed L145
+- property sampleIface L146
+- property foreground L149: Popup colors from the theme; the accent marks a live tunnel.
+- property accent L150
+- property urgent L151
+- property dim L152
+- property fontFamily L153
+- property hoverFill L154
+- property activeInfo L156
+- property connSince L159
+- property hostIsIp L160
+- property ipMismatch L162: The exit IP must be the gateway's address; anything else is wrong.
+- property ipVerified L163
+- property sinceText L164
+- function fmtRate L174
+- function fmtBytes L180
+- function refresh L188
+- function resetLiveStats L190
+- function connectionChanged L202: The active tunnel changed: what was measured belongs to the old route.
+- function isCurrent L210
+- function sampleTraffic L214: samples the current one.
+- function takeTraffic L226: A rate needs both samples from one interface of the current connection.
+- function checkIp L251: `running` true until then).
+- function takeIp L267: The helper prints one canonical IPv4 address or nothing at all.
+- function ipEnded L273
+- function runAction L281: False when another action is still running, so nothing was started.
+- function tunnelByUuid L290
+- function nameOf L296
+- function resolveTunnel L300: Returns { uuid } or { error } with the reply for the caller.
+- function isIpLiteral L311: Canonical IPv4 only: four octets 0-255, no leading zeros.
+- function expectedHostFor L315: profile's endpoint is a hostname, which the panel does not verify either.
+- function notifyOutcome L336: or malformed line, or a stopped helper, gives a toast that names none.
+- function parseResult L375: line is missing, too long or holds anything but +UUID and -UUID.
+- function namesOf L396: counted, never guessed.
+- function connectTo L415: Returns "" when the action started, otherwise why not (the IPC reply).
+- function maxOthers L435: not caught up with), at most maxProfiles - 1 (what the helper accepts).
+- function disconnectFrom L439: (8 s): 18 + 15 N in the helper.
+- function disconnectAll L446
+- function ipcOn L455: reported by the toast.
+- function ipcOff L456
+- function ipcUp L457
+- function ipcDown L458
+- function togglePower L460
+- function setDefault L466: UUID is stored, so a profile that shares its name stays the default.
+- function listReply L477: so. Zero tunnels always fit (one default name, at most 1,536 characters).
+- function tunnelsJson L484
+- function clipIpc L492: Plain-text replies only; JSON goes through tunnelsJson.
+- component KeyCap L649: A key as printed on the keyboard, for the keys the panel answers to.
+- component TrafficGraph L671: a line, both on one scale so their sizes compare.
 
-## tests/panel-logic-test.js (313 lines)
+## tests/panel-logic-test.js (437 lines)
 Panel logic test: runs the real functions and bindings of Panel.qml under
 - function closeBrace L23: break it, and the cut then fails to compile.
 - function functionSource L41
 - function bindingSource L48: `readonly property <type> name: <expression or { block }>` as a getter.
-- function same L73: compare their JSON instead of using deepEqual.
-- function check L77
-- function makeProc L82: A stub of Quickshell's Process: starts, stops (TERM) and finish(text).
-- function makePanel L102
-- function tunnel L139
-- function discover L142: What the discovery handler does with a new list.
-- function fullSet L255: Finding 8 of the 2026-12-04 Codex review.
+- function same L81: compare their JSON instead of using deepEqual.
+- function check L85
+- function makeProc L90: A stub of Quickshell's Process: starts, stops (TERM) and finish(text).
+- function makePanel L110
+- function tunnel L154
+- function discover L157: What the discovery handler does with a new list.
+- function fullSet L270: Finding 8 of the 2026-12-04 Codex review.
 
-## tests/wg-helper-test.sh (374 lines)
+## tests/wg-helper-test.sh (462 lines)
 Tests for `wg-helper.sh up`, `down`, `list` and the restore after a signal.
-- fn has L52
-- fn drop L53
-- fn id L91
-- fn up L93
-- fn dn L94
-- fn state L96: The state file as a sorted line of letters.
-- fn knobs L101
-- fn reset_knobs L107
-- fn active L113: Sets the active profiles, e.g. `active B C`.
-- fn verdict L118
-- fn check L138: Knobs and the starting state are set before the call.
-- fn list_check L239: list_check NAME WANT_EXIT WANT_OUTPUT: `wg-helper.sh list` against LIST_OUT.
-- fn wait_state L290: wait_state STATE: up to 12 s for the restore to settle.
+- fn has L63
+- fn drop L64
+- fn id L106
+- fn up L108
+- fn dn L109
+- fn state L111: The state file as a sorted line of letters.
+- fn knobs L116
+- fn reset_knobs L125
+- fn active L131: Sets the active profiles, e.g. `active B C`.
+- fn verdict L136
+- fn check L157: set, stdout must be exactly that line (the result line of `up`).
+- fn list_check L302: list_check NAME WANT_EXIT WANT_OUTPUT: `wg-helper.sh list` against LIST_OUT.
+- fn wait_state L353: wait_state STATE: up to 12 s for the restore to settle.
+- fn gone_pid L436: init, which takes a moment).
 
-## wg-helper.sh (414 lines)
+## wg-helper.sh (490 lines)
 Helper for the WireGuard bar widget (Panel.qml). Every external command the
-- fn clip L84
-- fn json_str L85
-- fn bytes L86
-- fn valid_name L89: A profile name: non-empty, no control characters, bounded.
-- fn valid_uuid L96: A NetworkManager connection UUID, 8-4-4-4-12 hex digits.
-- fn valid_iface L104: shown and travels in JSON. A quote or a backslash is allowed and escaped.
-- fn valid_ipv4 L110: Exactly four decimal octets 0-255, no leading zeros.
-- fn valid_host L115: A peer endpoint host: DNS label characters, or an IPv4/IPv6 literal.
-- fn cmd_list L119
-- fn cmd_stats L166
-- fn cmd_ip L179: accepted only when the trace has exactly one canonical ip= line.
-- fn check_uuids L193: surprise is possible.
-- fn run L203
-- fn nm_up L211
-- fn nm_down L212
-- fn query_active L216: fails, so a caller can tell "not active" from "unknown".
-- fn is_active L220
-- fn lock_dir L224: private one in the cache directory when that is unset or not the user's.
-- fn take_lock L237: process holds it. Children inherit fd 9 and with it the lock.
-- fn open_scratch L253: it ends, so a helper killed by the outer KILL leaves nothing behind.
-- fn restore L263: a query fails, the exit codes decide.
-- fn gone L286: longer wait would eat the 3 s before the outer KILL.
-- fn interrupted L301: before its `timeout` made its own group.
-- fn cmd_up L314
-- fn cmd_restore L355: `up` it restores for, held already (flock on the same open file succeeds).
-- fn cmd_down L371: returned; when that cannot be checked, 1 if any deactivation failed.
-- fn cmd_notify L384
-- fn cmd_notify_connect L389
+- fn clip L99
+- fn json_str L100
+- fn bytes L101
+- fn valid_name L104: A profile name: non-empty, no control characters, bounded.
+- fn valid_uuid L111: A NetworkManager connection UUID, 8-4-4-4-12 hex digits.
+- fn valid_iface L119: shown and travels in JSON. A quote or a backslash is allowed and escaped.
+- fn valid_ipv4 L125: Exactly four decimal octets 0-255, no leading zeros.
+- fn valid_host L130: A peer endpoint host: DNS label characters, or an IPv4/IPv6 literal.
+- fn cmd_list L134
+- fn cmd_stats L181
+- fn cmd_ip L194: accepted only when the trace has exactly one canonical ip= line.
+- fn check_uuids L208: surprise is possible.
+- fn run L222
+- fn reap L227
+- fn nm_up L234
+- fn nm_down L235
+- fn query_active L241
+- fn is_active L248: A UUID is hex digits and dashes, so it is safe in the pattern.
+- fn lower L249
+- fn active_wireguard L252: into $prev; their number into $nprev.
+- fn lock_dir L265: private one in the cache directory when that is unset or not the user's.
+- fn take_lock L279: fd 9: every other command runs with it closed (see `run`).
+- fn open_scratch L296: it ends, so a helper killed by the outer KILL leaves nothing behind.
+- fn finish L304: only, never from its own list.
+- fn restore L318: a query fails, the exit codes decide.
+- fn gone L341: longer wait would eat the 3 s before the outer KILL.
+- fn interrupted L358: switch gets no result line.
+- fn valid_count L372: --max-others N: 1 to MAX_PROFILES - 1, no leading zero.
+- fn cmd_up L377
+- fn cmd_restore L430: `up` it restores for, held already (flock on the same open file succeeds).
+- fn cmd_down L447: returned; when that cannot be checked, 1 if any deactivation failed.
+- fn cmd_notify L460
+- fn cmd_notify_connect L465

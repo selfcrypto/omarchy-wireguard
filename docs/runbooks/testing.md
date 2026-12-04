@@ -3,7 +3,7 @@
 Static checks and the helper test (the lint warnings about unqualified access and `QObject`
 members are the baseline, 60 on 2026-12-04). `tests/wg-helper-test.sh` runs `wg-helper.sh up`,
 `down` and `list` against a fake `nmcli` that logs its calls and keeps the active set in a file,
-so it never touches the network. It takes about 15 s (four cases send signals mid-switch).
+so it never touches the network (59 cases on 2026-12-04; `node tests/panel-logic-test.js` 19). It takes about 15 s (four cases send signals mid-switch).
 `tests/panel-logic-test.js` cuts the named functions and `readonly property` bindings out of
 `Panel.qml` and runs them under node (no npm packages) with stubs of Quickshell's `Process`; a
 renamed function makes it fail, so rename it in the test too:
@@ -40,6 +40,25 @@ tsc --allowJs --checkJs --noEmit --target es2022 --module commonjs --types node 
 ```
 
 BusyBox ash is not supported (the helper exits 70 under it); see `docs/decisions.md`.
+
+Live check of the helper alone, with real `nmcli` (ask first: it brings tunnels up and down).
+`A` and `B` are UUIDs from `list`; the throwaway profile cannot activate (no peer, `ifname lo`
+is taken by the loopback) and is deleted at the end:
+
+```bash
+sh wg-helper.sh list
+sh wg-helper.sh up "$B"; echo "exit $?"                            # B up, no result for plain up
+sh wg-helper.sh up --exclusive --max-others 1 "$A"; echo "exit $?" # prints -B, exit 0, only A active
+nmcli -t -f UUID,TYPE connection show --active
+sh wg-helper.sh up --exclusive --max-others 1 "$B"; echo "exit $?" # -A, exit 0
+nmcli connection add type wireguard con-name wg-throwaway ifname lo autoconnect no
+X=$(nmcli -g connection.uuid connection show wg-throwaway)
+sh wg-helper.sh up --exclusive --max-others 1 "$X"; echo "exit $?" # +B, exit 3, B active again
+sh wg-helper.sh up "$A"; echo "exit $?"                            # plain up: A and B active
+sh wg-helper.sh up --exclusive --max-others 1 "$X"; echo "exit $?" # no output, exit 7, A and B untouched
+sh wg-helper.sh down "$A" "$B"; echo "exit $?"
+nmcli connection delete wg-throwaway
+```
 
 Live check in the shell. Copy the panel into the installed clone, restart the shell, open it:
 
