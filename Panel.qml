@@ -70,6 +70,9 @@ Panel {
   // other keys and booleans 119. Total 116,354, checked by
   // tests/panel-logic-test.js; 131,072 leaves room for one more field.
   readonly property int maxListChars: 131072
+  // The result line of `up`: at most 31 previous tunnels of 37 characters
+  // (+ or - and a UUID), 30 spaces and the newline.
+  readonly property int maxResultChars: 1178
 
   readonly property string helper: decodeURIComponent(String(Qt.resolvedUrl("wg-helper.sh")).replace(/^file:\/\//, ""))
   // Every external command: deadline over the whole process group, then KILL.
@@ -327,8 +330,10 @@ Panel {
   // 124 and 128 or more mean the helper was stopped: it then restores in a
   // process of its own. 75: another change still held the lock (a restore
   // after a deadline, or another panel), so nothing ran. Which tunnels were
-  // active before is known only to the helper, so no toast names them.
-  function notifyOutcome(action, ok, code) {
+  // active before is known only to the helper: a toast names them from
+  // `result` (parseResult of its output) and from nothing else, so a missing
+  // or malformed line, or a stopped helper, gives a toast that names none.
+  function notifyOutcome(action, ok, code, result) {
     if (!notifications || !action) return
     var held = ", another tunnel change is still running"
     if (action.kind === "connect") {
@@ -342,13 +347,19 @@ Panel {
         else if (code === 7) body = "Switch to " + name + " not attempted, tunnel list out of date"
         else if (stopped) body = name + how + ", restoring the previous state"
         else if (code === 1 && action.exclusive) body = name + " failed to come up, left disconnected"
+        else if (code === 3 && result && result.back.length) body = "Switch to " + name + " failed, back on " + namesOf(result.back)
         else if (code === 3) body = "Switch to " + name + " failed, previous tunnels back on"
+        else if (code === 4 && result && result.missing.length) body = "Switch to " + name + " failed, "
+          + (result.back.length ? "back on " + namesOf(result.back) + " (" + namesOf(result.missing) + " not confirmed back)"
+            : namesOf(result.missing) + " not confirmed back")
         else if (code === 4) body = "Switch to " + name + " failed, previous tunnels not all confirmed back"
+        else if (code === 5 && result && result.missing.length) body = name + " failed and could not be taken down, " + namesOf(result.missing) + " not restored"
         else if (code === 5) body = name + " failed and could not be taken down"
         Util.execArgv(supervised(5, ["notify", "critical", body]))
         return
       }
-      var lead = (action.switched ? "Switched to " : "Connected to ") + label(action.name)
+      var switched = result ? result.back.length + result.missing.length > 0 : action.switched
+      var lead = (switched ? "Switched to " : "Connected to ") + label(action.name)
       Util.execArgv(supervised(15, ["notify-connect", lead, expectedHostFor(action.uuid)]))
       return
     }
@@ -356,6 +367,42 @@ Panel {
     Util.execArgv(supervised(5, ok
       ? ["notify", "normal", "Disconnected from " + names]
       : ["notify", "critical", code === 75 ? names + " not brought down" + held : "Could not bring down " + names]))
+  }
+
+  // The result line of `up`, parsed strictly: { back, missing } (UUIDs the
+  // helper's last query showed active, and the others), or null when the
+  // line is missing, too long or holds anything but +UUID and -UUID.
+  function parseResult(text) {
+    var s = String(text)
+    if (s.length > maxResultChars || !/^[^\n]*\n$/.test(s)) return null
+    var out = { back: [], missing: [] }
+    var line = s.slice(0, -1)
+    if (line === "") return out
+    var parts = line.split(" ")
+    if (parts.length > maxProfiles - 1) return null
+    var seen = {}
+    for (var i = 0; i < parts.length; i++) {
+      var u = parts[i].slice(1)
+      if (!/^[+-]/.test(parts[i]) || !isUuid(u) || seen[u.toLowerCase()]) return null
+      seen[u.toLowerCase()] = true
+      if (parts[i][0] === "+") out.back.push(u)
+      else out.missing.push(u)
+    }
+    return out
+  }
+
+  // Names for UUIDs from the helper; one the last discovery does not know is
+  // counted, never guessed.
+  function namesOf(uuids) {
+    var named = []
+    var unknown = 0
+    for (var i = 0; i < uuids.length; i++) {
+      var n = nameOf(uuids[i])
+      if (n) named.push(n)
+      else unknown++
+    }
+    if (!named.length) return unknown + (unknown === 1 ? " other tunnel" : " other tunnels")
+    return clip(labels(named) + (unknown ? " and " + unknown + " more" : ""), maxLineChars)
   }
 
   // UUIDs travel as arguments, never inside a script, and only UUIDs that
@@ -505,13 +552,20 @@ Panel {
     onExited: root.ipEnded()
   }
 
+  // The collector finishes before `exited` (Quickshell emits streamFinished
+  // first), so the result line is complete when the toast is built.
   Process {
     id: actionProc
+    stdout: StdioCollector {
+      id: actionOut
+      waitForEnd: true
+    }
     onExited: (exitCode, exitStatus) => {
       var action = root.pendingAction
       root.pendingAction = null
       root.refresh()
-      root.notifyOutcome(action, exitCode === 0 && exitStatus === 0, exitStatus === 0 ? exitCode : 128 + exitCode)
+      root.notifyOutcome(action, exitCode === 0 && exitStatus === 0, exitStatus === 0 ? exitCode : 128 + exitCode,
+        exitStatus === 0 ? root.parseResult(actionOut.text) : null)
     }
   }
 

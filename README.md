@@ -142,7 +142,9 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
 - A failed switch takes the new tunnel down and brings back the tunnels that
   were active before it, read from NetworkManager's active connections, and
   checks the result. If the new tunnel stays active, the previous ones stay
-  down and the toast says so.
+  down and the toast says so. The helper prints one line with the previous
+  tunnels and whether NetworkManager showed each active at the end; the
+  toast names tunnels from that line only.
   If the switch is interrupted (deadline, TERM, INT or HUP), the helper kills
   the step in flight with its whole process group and runs the same restore
   in a process group of its own, so the final KILL does not stop it.

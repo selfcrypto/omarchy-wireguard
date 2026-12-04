@@ -56,8 +56,9 @@ function bindingSource(name) {
 const functions = ["supervised", "isIface", "isHost", "isUuid", "isName", "isIpLiteral", "tunnelByUuid", "nameOf",
   "resetLiveStats", "connectionChanged", "isCurrent", "sampleTraffic", "takeTraffic", "checkIp", "takeIp", "ipEnded",
   "listReply", "tunnelsJson", "clip", "label", "labels", "resolveTunnel", "expectedHostFor", "runAction", "notifyOutcome",
-  "connectTo", "maxOthers", "disconnectFrom", "disconnectAll", "ipcOn", "ipcOff", "ipcUp", "ipcDown"]
-const bindings = ["maxProfiles", "maxNameChars", "maxLabelChars", "maxLineChars", "maxIpcChars", "maxListChars", "exclusive",
+  "connectTo", "maxOthers", "disconnectFrom", "disconnectAll", "ipcOn", "ipcOff", "ipcUp", "ipcDown",
+  "parseResult", "namesOf"]
+const bindings = ["maxProfiles", "maxNameChars", "maxLabelChars", "maxLineChars", "maxIpcChars", "maxListChars", "maxResultChars", "exclusive",
   "notifications", "activeUuids", "activeNames", "activeUuid", "connected", "defaultUuid", "defaultName", "activeInfo",
   "hostIsIp", "ipVerified", "ipMismatch"]
 
@@ -72,6 +73,7 @@ const wiring = [
   "function off(): string { return root.ipcOff() }",
   "function up(name: string): string { return root.ipcUp(name) }",
   "function down(name: string): string { return root.ipcDown(name) }",
+  "exitStatus === 0 ? root.parseResult(actionOut.text) : null)",
 ]
 
 // Arrays made inside the vm context have another Array prototype, so
@@ -137,7 +139,8 @@ function makePanel(opts) {
   ctx.trafficProc = makeProc((t) => ctx.takeTraffic(t), () => {})
   ctx.actionProc = { running: false, command: null }
   ctx.toasts = []
-  ctx.Util = { execArgv: (argv) => ctx.toasts.push(argv[argv.length - 1]) }
+  // The toast text: the body of `notify`, the lead of `notify-connect`.
+  ctx.Util = { execArgv: (argv) => ctx.toasts.push(argv[6] === "notify-connect" ? argv[7] : argv[argv.length - 1]) }
   ctx.now = 1000000
   ctx.Date = { now: () => ctx.now }
   return ctx
@@ -377,9 +380,55 @@ check("toasts: 6 and 7 say the switch was not attempted, 3 names no cached tunne
   const action = { kind: "connect", uuid: A, name: "a", switched: true, exclusive: true }
   p.notifyOutcome(action, false, 6)
   p.notifyOutcome(action, false, 7)
-  p.notifyOutcome(action, false, 3)
+  p.notifyOutcome(action, false, 3, null)
   same(p.toasts, ["Switch to a not attempted, active tunnels could not be read",
     "Switch to a not attempted, tunnel list out of date", "Switch to a failed, previous tunnels back on"])
+})
+
+// Finding 3 of the second Codex review: toasts name what the helper verified.
+const D = "dddddddd-0000-4000-8000-00000000000d"
+check("result line: parsed strictly", () => {
+  const p = makePanel()
+  same(p.parseResult(""), null, "no output")
+  same(p.parseResult("\n"), { back: [], missing: [] })
+  same(p.parseResult("+" + B + " -" + C + "\n"), { back: [B], missing: [C] })
+  for (const bad of ["+" + B, "+" + B + "\n\n", "+" + B + "  -" + C + "\n", "*" + B + "\n", "+" + B + " +" + B + "\n",
+    "+" + B.toUpperCase() + " -" + B + "\n", "+bbbb\n", " +" + B + "\n", "+" + B + "\n" + "x".repeat(2000)]) {
+    assert.equal(p.parseResult(bad), null, JSON.stringify(bad))
+  }
+  const most = Array.from({ length: 31 }, (_, i) => "+aaaaaaaa-0000-4000-8000-" + String(i).padStart(12, "0")).join(" ") + "\n"
+  assert.equal(most.length, p.maxResultChars)
+  assert.equal(p.parseResult(most).back.length, 31)
+  assert.equal(p.parseResult("+aaaaaaaa-0000-4000-8000-999999999999 " + most), null, "32 tunnels")
+})
+
+check("toasts: 3, 4 and 5 name the verified tunnels, never the cached ones", () => {
+  const p = makePanel()
+  p.tunnels = [tunnel(A, "a", false), tunnel(B, "b", true), tunnel(C, "c", true)]
+  const action = { kind: "connect", uuid: A, name: "a", switched: true, exclusive: true }
+  p.notifyOutcome(action, false, 3, p.parseResult("+" + B + "\n"))
+  p.notifyOutcome(action, false, 4, p.parseResult("+" + B + " -" + C + "\n"))
+  p.notifyOutcome(action, false, 4, p.parseResult("-" + C + "\n"))
+  p.notifyOutcome(action, false, 5, p.parseResult("-" + B + "\n"))
+  p.notifyOutcome(action, false, 3, p.parseResult("+" + B + " +" + D + "\n"))
+  p.notifyOutcome(action, false, 3, p.parseResult("+" + D + "\n"))
+  p.notifyOutcome(action, false, 4, null)
+  p.notifyOutcome(action, false, 5, null)
+  p.notifyOutcome(action, false, 124, p.parseResult("+" + B + "\n"))
+  same(p.toasts, ["Switch to a failed, back on b", "Switch to a failed, back on b (c not confirmed back)",
+    "Switch to a failed, c not confirmed back", "a failed and could not be taken down, b not restored",
+    "Switch to a failed, back on b and 1 more", "Switch to a failed, back on 1 other tunnel",
+    "Switch to a failed, previous tunnels not all confirmed back", "a failed and could not be taken down",
+    "a timed out, restoring the previous state"])
+})
+
+check("toasts: a success says switched only when the helper took a tunnel down", () => {
+  const p = makePanel()
+  p.tunnels = [tunnel(A, "a", false)]
+  const action = { kind: "connect", uuid: A, name: "a", switched: false, exclusive: true }
+  p.notifyOutcome(action, true, 0, p.parseResult("-" + B + "\n"))
+  p.notifyOutcome(Object.assign({}, action, { switched: true }), true, 0, p.parseResult("\n"))
+  same(p.toasts, ["Switched to a", "Connected to a"])
 })
 
 console.log(passed + " passed, " + failed + " failed")

@@ -146,14 +146,20 @@ verdict() {
 }
 
 # check NAME WANT_EXIT EXPECTED_LOG WANT_STATE -- HELPER_ARGS...
-# Knobs and the starting state are set before the call.
+# Knobs and the starting state are set before the call. When want_out is
+# set, stdout must be exactly that line (the result line of `up`).
 check() {
   name=$1 want=$2 expected=$3 want_state=$4
   shift 5
   knobs
   : > "$NMCLI_LOG"
-  sh "$helper" "$@" >/dev/null 2>&1
-  verdict "$name" "$want" "$?" "$expected" "$want_state"
+  sh "$helper" "$@" >"$tmp/out" 2>/dev/null; rc=$?
+  if [ -n "${want_out+set}" ] && [ "$(cat "$tmp/out")" != "$want_out" ]; then
+    echo "       stdout: \"$(cat "$tmp/out")\" (want \"$want_out\")"
+    rc=$((rc + 1000))
+  fi
+  unset want_out
+  verdict "$name" "$want" "$rc" "$expected" "$want_state"
 }
 
 reset_knobs
@@ -161,23 +167,23 @@ reset_knobs
 active
 check "plain connect ok" 0 "$(up A)" "A" -- up "$A"
 
-active; FAIL_UP="|A|"
+active; FAIL_UP="|A|"; want_out=""
 check "plain connect fails, target taken down" 1 "$(up A; dn A)" "" -- up "$A"
 
-active B C
+active B C; want_out="-$B -$C"
 check "switch ok" 0 "$(dn B; dn C; up A)" "A" -- up --exclusive --max-others 2 "$A"
 
-active B; FAIL_UP="|A|"
+active B; FAIL_UP="|A|"; want_out="+$B"
 check "switch fails, restore works" 3 "$(dn B; up A; dn A; up B)" "B" -- up --exclusive --max-others 1 "$A"
 
-active B C; FAIL_UP="|A|"
+active B C; FAIL_UP="|A|"; want_out="+$B +$C"
 check "switch fails, two others restored in order" 3 \
   "$(dn B; dn C; up A; dn A; up B; up C)" "BC" -- up --exclusive --max-others 2 "$A"
 
-active B; FAIL_UP="|A|B|"
+active B; FAIL_UP="|A|B|"; want_out="-$B"
 check "switch fails, restore fails" 4 "$(dn B; up A; dn A; up B)" "" -- up --exclusive --max-others 1 "$A"
 
-active B C; FAIL_UP="|A|C|"
+active B C; FAIL_UP="|A|C|"; want_out="+$B -$C"
 check "switch fails, one of two restores fails, both tried" 4 \
   "$(dn B; dn C; up A; dn A; up B; up C)" "B" -- up --exclusive --max-others 2 "$A"
 
@@ -203,7 +209,7 @@ check "other whose down errored but went down is restored" 3 \
 
 # A failed target that stays active is reported as such (5) and the
 # previous tunnels stay down, so two gateways are never up together.
-active B; UP_ERROR_ACTIVE="|A|"; FAIL_DOWN="|A|"
+active B; UP_ERROR_ACTIVE="|A|"; FAIL_DOWN="|A|"; want_out="-$B"
 check "failed target cannot be taken down: previous left down, 5" 5 \
   "$(dn B; up A; dn A)" "A" -- up --exclusive --max-others 1 "$A"
 
@@ -230,7 +236,7 @@ check "other not active before is left alone" 1 "$(up A; dn A)" "" -- up --exclu
 active B; FAIL_QUERY_AFTER=1
 check "later queries fail, switch ok trusted" 0 "$(dn B; up A)" "A" -- up --exclusive --max-others 1 "$A"
 
-active B; FAIL_QUERY_AFTER=1; FAIL_UP="|A|"
+active B; FAIL_QUERY_AFTER=1; FAIL_UP="|A|"; want_out="-$B"
 check "later queries fail, failed switch restores and cannot verify: 4" 4 \
   "$(dn B; up A; dn A; up B)" "B" -- up --exclusive --max-others 1 "$A"
 
@@ -245,10 +251,10 @@ active B; FAIL_UP="|A|"
 check "stale empty list, A fails: B restored, 3" 3 "$(dn B; up A; dn A; up B)" "B" \
   -- up --exclusive --max-others 1 "$A"
 
-active B; FAIL_QUERY=1
+active B; FAIL_QUERY=1; want_out=""
 check "active query fails: nothing changed, 6" 6 "" "B" -- up --exclusive --max-others 1 "$A"
 
-active B C
+active B C; want_out=""
 check "more previous tunnels than --max-others: nothing changed, 7" 7 "" "BC" \
   -- up --exclusive --max-others 1 "$A"
 
@@ -256,8 +262,15 @@ active B; NON_WG_ACTIVE="eeeeeeee-0000-4000-8000-00000000000e:802-3-ethernet"
 check "another connection type is not a previous tunnel" 0 "$(dn B; up A)" "A" \
   -- up --exclusive --max-others 1 "$A"
 
-active B
+active B; want_out=""
 check "plain up leaves the other tunnels alone" 0 "$(up A)" "AB" -- up "$A"
+
+# The result line names what was verified, not what the panel last saw
+# (finding 3 of the second Codex review): the panel's list said B and C
+# were active, only B was.
+active B; FAIL_UP="|A|"; want_out="+$B"
+check "stale list with B and C active, only B was: result names B only" 3 \
+  "$(dn B; up A; dn A; up B)" "B" -- up --exclusive --max-others 2 "$A"
 
 active
 check "--max-others 0 is refused" 65 "" "" -- up --exclusive --max-others 0 "$A"

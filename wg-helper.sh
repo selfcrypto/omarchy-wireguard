@@ -51,7 +51,12 @@
 #                             the middle start the same restore in its own
 #                             process group, so it outlives the KILL that
 #                             follows its supervisor's TERM, and it holds
-#                             the lock until it ends
+#                             the lock until it ends. Exits 0 to 5 print
+#                             one result line: every previous tunnel, space
+#                             separated, as +UUID when the last query showed
+#                             it active and -UUID otherwise (empty when there
+#                             was none). The restore after a signal prints
+#                             nothing
 #   down UUID...              bring every UUID down; exit 0 when none is active
 #   restore UUID [PREV...]    internal: the restore of a failed or interrupted up
 #   notify URGENCY BODY       desktop toast
@@ -223,9 +228,13 @@ nm_down() { run $((NM_DOWN_WAIT + 2)) nmcli -w "$NM_DOWN_WAIT" connection down u
 
 # Reads the active connections into $act, one UUID:TYPE per line. Fails
 # when nmcli fails, so a caller can tell "not active" from "unknown".
+# $known is set while the last query succeeded.
+known=''
 query_active() {
+  known=''
   run "$NM_QUERY_WAIT" nmcli -t -f UUID,TYPE connection show --active >"$scratch" 2>/dev/null || return 1
   act=$(head -c "$MAX_LIST_BYTES" "$scratch")
+  known=1
 }
 # A UUID is hex digits and dashes, so it is safe in the pattern.
 is_active() { printf '%s\n' "$act" | grep -qi "^$1:"; }
@@ -279,6 +288,18 @@ open_scratch() {
   trap 'timeout -k 3 2 rm -f "$scratch"' EXIT
 }
 
+# finish CODE: the result line of `up` (+UUID verified active by the last
+# query, -UUID not), then exit CODE. The panel names tunnels from this line
+# only, never from its own list.
+finish() {
+  line=''
+  for x in $prev; do
+    if [ -n "$known" ] && is_active "$x"; then line="$line +$x"; else line="$line -$x"; fi
+  done
+  printf '%s\n' "${line# }"
+  exit "$1"
+}
+
 # Takes TARGET down (unless it was never brought up) and brings back every
 # PREV that is not active, then exits with the verified result: 1 no PREV,
 # 3 every PREV active, 4 not, 5 TARGET still active. A TARGET that stays up
@@ -289,18 +310,18 @@ restore() {
   [ -n "$untouched" ] || nm_down "$target" || tdown=1
   todo=$prev
   if query_active; then
-    is_active "$target" && exit 5
+    is_active "$target" && finish 5
     todo=''
     for x in $prev; do is_active "$x" || todo="$todo $x"; done
   else
-    [ "$tdown" -eq 0 ] || exit 5
+    [ "$tdown" -eq 0 ] || finish 5
   fi
-  [ -n "$prev" ] || exit 1
+  [ -n "$prev" ] || finish 1
   for x in $todo; do nm_up "$x"; done
-  query_active || exit 4
-  is_active "$target" && exit 5
-  for x in $prev; do is_active "$x" || exit 4; done
-  exit 3
+  query_active || finish 4
+  is_active "$target" && finish 5
+  for x in $prev; do is_active "$x" || finish 4; done
+  finish 3
 }
 
 # gone PGID: up to 1 s for every process of a killed step's group to be
@@ -321,7 +342,9 @@ gone() {
 # The step's whole group is killed first (`kill -KILL -PGID`: dash refuses
 # `--` there), not only its `timeout`, so an activation cannot land after
 # the restore has checked the state. The plain PID covers a step killed
-# before its `timeout` made its own group.
+# before its `timeout` made its own group. The restore's output goes
+# nowhere: the panel's pipe must not outlive this process, and a stopped
+# switch gets no result line.
 interrupted() {
   trap '' TERM INT HUP
   if [ -n "$step" ]; then
@@ -330,7 +353,7 @@ interrupted() {
     gone "$step"
   fi
   set -- $prev
-  WG_HELPER_LOCKED=1 timeout -k 3 $((40 + 25 * $#)) sh "$0" restore "$target" "$@" &
+  WG_HELPER_LOCKED=1 timeout -k 3 $((40 + 25 * $#)) sh "$0" restore "$target" "$@" >/dev/null 2>&1 &
   wait "$!"
   exit "$?"
 }
@@ -380,11 +403,11 @@ cmd_up() {
   # Up, verified active and every previous tunnel still down, or up and the
   # check could not run.
   if nm_up "$target"; then
-    query_active || exit 0
+    query_active || finish 0
     failed=''
     is_active "$target" || failed=1
     for x in $prev; do is_active "$x" && failed=1; done
-    [ -n "$failed" ] || exit 0
+    [ -n "$failed" ] || finish 0
   fi
   # A failed activation goes back down so NetworkManager does not keep
   # retrying it, and the previous tunnels come back so a failed switch does
