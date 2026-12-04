@@ -100,46 +100,46 @@ WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - component KeyCap L491: A key as printed on the keyboard, for the keys the panel answers to.
 - component TrafficGraph L513: a line, both on one scale so their sizes compare.
 
-## tests/wg-helper-test.sh (288 lines)
+## tests/wg-helper-test.sh (308 lines)
 Tests for `wg-helper.sh up`, `down`, `list` and the restore after a signal.
-- fn has L47
-- fn drop L48
-- fn id L79
-- fn up L81
-- fn dn L82
-- fn state L84: The state file as a sorted line of letters.
-- fn knobs L89
-- fn reset_knobs L95
-- fn active L101: Sets the active profiles, e.g. `active B C`.
-- fn verdict L106
-- fn check L126: Knobs and the starting state are set before the call.
-- fn list_check L227: list_check NAME WANT_EXIT WANT_OUTPUT: `wg-helper.sh list` against LIST_OUT.
-- fn wait_state L259: wait_state STATE: up to 12 s for the restore to settle.
+- fn has L48
+- fn drop L49
+- fn id L80
+- fn up L82
+- fn dn L83
+- fn state L85: The state file as a sorted line of letters.
+- fn knobs L90
+- fn reset_knobs L96
+- fn active L102: Sets the active profiles, e.g. `active B C`.
+- fn verdict L107
+- fn check L127: Knobs and the starting state are set before the call.
+- fn list_check L228: list_check NAME WANT_EXIT WANT_OUTPUT: `wg-helper.sh list` against LIST_OUT.
+- fn wait_state L279: wait_state STATE: up to 12 s for the restore to settle.
 
-## wg-helper.sh (324 lines)
+## wg-helper.sh (331 lines)
 Helper for the WireGuard bar widget (Panel.qml). Every external command the
 - fn clip L59
 - fn json_str L60
 - fn bytes L61
 - fn valid_name L64: A profile name: non-empty, no control characters, bounded.
 - fn valid_uuid L71: A NetworkManager connection UUID, 8-4-4-4-12 hex digits.
-- fn valid_iface L77: whitespace. Checked before the name goes anywhere near /sys/class/net.
-- fn valid_ipv4 L83: Exactly four decimal octets 0-255, no leading zeros.
-- fn valid_host L88: A peer endpoint host: DNS label characters, or an IPv4/IPv6 literal.
-- fn cmd_list L92
-- fn cmd_stats L134
-- fn cmd_ip L147: accepted only when the trace has exactly one canonical ip= line.
-- fn check_uuids L161: surprise is possible.
-- fn run L171
-- fn nm_up L179
-- fn nm_down L180
-- fn query_active L184: fails, so a caller can tell "not active" from "unknown".
-- fn is_active L188
-- fn open_scratch L190
-- fn restore L200: a query fails, the exit codes decide.
-- fn interrupted L222: `timeout` (own process group, own deadline) that the KILL does not reach.
-- fn cmd_up L234
-- fn cmd_restore L272
-- fn cmd_down L282: returned; when that cannot be checked, 1 if any deactivation failed.
-- fn cmd_notify L294
-- fn cmd_notify_connect L299
+- fn valid_iface L79: shown and travels in JSON. A quote or a backslash is allowed and escaped.
+- fn valid_ipv4 L85: Exactly four decimal octets 0-255, no leading zeros.
+- fn valid_host L90: A peer endpoint host: DNS label characters, or an IPv4/IPv6 literal.
+- fn cmd_list L94
+- fn cmd_stats L141
+- fn cmd_ip L154: accepted only when the trace has exactly one canonical ip= line.
+- fn check_uuids L168: surprise is possible.
+- fn run L178
+- fn nm_up L186
+- fn nm_down L187
+- fn query_active L191: fails, so a caller can tell "not active" from "unknown".
+- fn is_active L195
+- fn open_scratch L197
+- fn restore L207: a query fails, the exit codes decide.
+- fn interrupted L229: `timeout` (own process group, own deadline) that the KILL does not reach.
+- fn cmd_up L241
+- fn cmd_restore L279
+- fn cmd_down L289: returned; when that cannot be checked, 1 if any deactivation failed.
+- fn cmd_notify L301
+- fn cmd_notify_connect L306

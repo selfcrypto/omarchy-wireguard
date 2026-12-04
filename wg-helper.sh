@@ -74,8 +74,10 @@ valid_uuid() {
 
 # The kernel's dev_valid_name(): 1-15 bytes, not "." or "..", no "/", ":" or
 # whitespace. Checked before the name goes anywhere near /sys/class/net.
+# Control characters, which the kernel allows, are refused too: the name is
+# shown and travels in JSON. A quote or a backslash is allowed and escaped.
 valid_iface() {
-  case "$1" in ''|.|..|*/*|*:*|*[[:space:]]*) return 1 ;; esac
+  case "$1" in ''|.|..|*/*|*:*|*[[:space:]]*|*[[:cntrl:]]*) return 1 ;; esac
   [ "$(bytes "$1")" -le 15 ]
 }
 
@@ -111,18 +113,23 @@ cmd_list() {
         active=${rest%%:*}; rest=${rest#*:}
         ts=${rest%%:*}; rest=${rest#*:}
         dev=${rest%%:*}
+        case "$dev" in *\\*) dev=$(printf '%s' "$dev" | sed 's/\\\(.\)/\1/g') ;; esac
         name=$(printf '%s' "${rest#*:}" | sed 's/\\\(.\)/\1/g')
         valid_name "$name" || continue
         [ "$active" = yes ] && active=true || active=false
         case "$ts" in ''|*[!0-9]*) ts=0 ;; esac
         [ "$(bytes "$ts")" -le 12 ] || ts=0
         valid_iface "$dev" || dev=''
+        case "$dev" in *[\"\\]*) dev=$(printf '%s' "$dev" | sed 's/\\/\\\\/g; s/"/\\"/g') ;; esac
         # The first peer endpoint, host part only. nmcli escapes the ":" before
         # the port; a bracketed IPv6 literal keeps its own colons.
         host=$(nmcli -g wireguard.peers connection show uuid "$uuid" 2>/dev/null \
           | head -c "$MAX_PEERS_BYTES" | tr -d '\\' \
           | sed -n 's/.*endpoint=\([^ ]*\):[0-9]\{1,5\}.*/\1/p' | head -n 1)
         valid_host "$host" || host=''
+        # Every string field is JSON-safe here: the name and the interface
+        # are escaped, the UUID and the host are validated to characters
+        # that need no escaping.
         printf '%s{"uuid":"%s","name":"%s","active":%s,"iface":"%s","host":"%s","since":%s}' \
           "$sep" "$uuid" "$(json_str "$name" "$MAX_NAME_BYTES")" "$active" "$dev" "$host" "$ts"
         sep=','

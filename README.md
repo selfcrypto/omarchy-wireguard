@@ -142,7 +142,8 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
 - Bounded, validated output: discovery lists at most 32 profiles, clips
   names to 256 bytes and endpoints to 253, accepts interface names only when
   they satisfy the kernel's own rules (1–15 bytes, no `/`, `:` or whitespace)
-  before touching `/sys/class/net`, and emits JSON. The widget re-validates
+  and hold no control character before touching `/sys/class/net`, and emits
+  JSON with every string escaped or validated. The widget re-validates
   every field it parses.
 - Exit IP: HTTPS only, no redirects, 3 s connect and 6 s total deadline,
   4 KiB response cap in `curl` and again in the reader; the value is used

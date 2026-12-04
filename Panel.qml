@@ -68,7 +68,7 @@ Panel {
     return ["timeout", "-k", "3", String(seconds), "sh", root.helper].concat(args)
   }
 
-  function isIface(s) { return /^[^\/:\s]{1,15}$/.test(String(s)) && s !== "." && s !== ".." }
+  function isIface(s) { return /^[^\/:\s\x00-\x1f\x7f]{1,15}$/.test(String(s)) && s !== "." && s !== ".." }
   function isHost(s) { return /^[\[\]A-Za-z0-9.:-]{1,253}$/.test(String(s)) }
   function isUuid(s) { return typeof s === "string" && /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/.test(s) }
   function isName(s) { return typeof s === "string" && s.length > 0 && s.length <= maxNameChars && !/[\x00-\x1f\x7f]/.test(s) }

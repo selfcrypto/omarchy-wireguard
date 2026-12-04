@@ -16,7 +16,8 @@
 #   FAIL_DOWN      `down` exits 10, profile stays up
 #   DOWN_GONE      `down` exits 10, profile goes down anyway
 # FAIL_QUERY=1 makes `connection show --active` fail, FAIL_LIST=1 the
-# discovery query.
+# discovery query. LIST_OUT is the discovery output, PEERS_OUT every
+# profile's `wireguard.peers`.
 #
 #   sh tests/wg-helper-test.sh      exit 0 when every case passes, 1 otherwise
 
@@ -38,7 +39,7 @@ case "$*" in
     [ -n "${FAIL_LIST:-}" ] && exit 10
     printf '%s\n' "$LIST_OUT"; exit 0 ;;
   "-g wireguard.peers connection show uuid "*)
-    exit 0 ;;
+    printf '%s\n' "${PEERS_OUT:-}"; exit 0 ;;
 esac
 for a in "$@"; do printf '<%s>' "$a"; done >> "$NMCLI_LOG"
 printf '\n' >> "$NMCLI_LOG"
@@ -239,6 +240,25 @@ LIST_OUT="$C:vpn:no:0::other"
 list_check "no WireGuard profiles: [] and exit 0" 0 "[]"
 LIST_OUT=''
 list_check "no profiles at all: [] and exit 0" 0 "[]"
+
+# Quotes, backslashes and control characters in every string field. nmcli
+# escapes ":" and "\" in terse mode. A name and an interface name may hold
+# a quote or a backslash and are JSON-escaped; a UUID or a host cannot, so
+# the profile is skipped or the host left empty; an interface name with a
+# control character is left empty.
+soh=$(printf '\001')
+LIST_OUT="$A:wireguard:yes:1700000000:wg\"0:wo\\:rk\"q\\\\b
+$B:wireguard:no:0:wg\\\\1:b
+$C:wireguard:no:0:wg${soh}2:c
+bbbbbbbb-0000-4000-8000-00000000000\":wireguard:no:0::quoted-uuid"
+PEERS_OUT='public-key=k, endpoint=ho"st\:51820'; export PEERS_OUT
+list_check "quotes and backslashes in every string field" 0 \
+  "[{\"uuid\":\"$A\",\"name\":\"wo:rk\\\"q\\\\b\",\"active\":true,\"iface\":\"wg\\\"0\",\"host\":\"\",\"since\":1700000000},{\"uuid\":\"$B\",\"name\":\"b\",\"active\":false,\"iface\":\"wg\\\\1\",\"host\":\"\",\"since\":0},{\"uuid\":\"$C\",\"name\":\"c\",\"active\":false,\"iface\":\"\",\"host\":\"\",\"since\":0}]"
+LIST_OUT="$A:wireguard:yes:1700000000:wg0:a"
+PEERS_OUT='public-key=k, endpoint=203.0.113.5\:51820'
+list_check "peer endpoint host" 0 \
+  "[{\"uuid\":\"$A\",\"name\":\"a\",\"active\":true,\"iface\":\"wg0\",\"host\":\"203.0.113.5\",\"since\":1700000000}]"
+PEERS_OUT=''
 
 # Two profiles with one name: discovery keeps both, each with its UUID.
 LIST_OUT="$A:wireguard:yes:1700000000:wg0:work

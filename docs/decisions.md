@@ -23,6 +23,7 @@ Titles are never changed once cited from another file.
 - `Exclusive switch checks the previous tunnels are down first` · `docs/status.md`
 - `Exit 5: the failed tunnel is still active` · `docs/status.md`
 - `Failed discovery keeps the last snapshot` · `docs/status.md`, `README.md`
+- `Interface names are JSON-escaped` · `docs/status.md`
 
 ## 2026-08-31 · Tunnels are discovered, not configured
 **Decision.** Every WireGuard profile NetworkManager knows is listed; the plugin stores only the default tunnel's name.
@@ -88,3 +89,8 @@ Titles are never changed once cited from another file.
 **Decision.** `wg-helper.sh list` exits 1 and prints nothing when the nmcli discovery query fails; `[]` with exit 0 means only "no WireGuard profiles". The panel keeps its last tunnels on a failed or unreadable discovery and sets `listFailed`: the hero reads "Status unavailable", the bar tooltip "WireGuard: status unavailable", and before any discovery the list reads "NetworkManager did not answer". IPC: `status` answers `unavailable`, `list` adds `"stale": true`, `off` answers `unavailable` when the snapshot has nothing active and otherwise brings down what it shows (the helper checks the real state).
 **Why.** Codex review of the branch (finding 4): the discovery pipeline dropped nmcli's exit code, so a failed query emptied the panel, showed disconnected and made `off` a no-op while a tunnel could be up.
 **Alternative rejected.** Clearing the list on a failure: hides the controls of a tunnel that is probably still up. A new banner or row for the stale state: the hero line already carries the panel's state.
+
+## 2026-12-04 · Interface names are JSON-escaped
+**Decision.** In `list`, the interface name is unescaped from nmcli's terse form like the profile name, refused (emitted empty) when it holds a control character, and JSON-escaped (quote and backslash). The UUID and the host are not escaped: their validators only pass characters JSON never escapes, so a UUID with a quote drops the profile and a host with one is emitted empty. `tests/wg-helper-test.sh` covers a quote and a backslash in every string field.
+**Why.** Codex review of the branch (finding 7): the kernel allows `"` in an interface name, `valid_iface` passed it, and one profile with `wg"0` broke the whole discovery reply.
+**Alternative rejected.** Refusing quotes and backslashes in interface names: the kernel and NetworkManager accept them, so that profile would lose its traffic graph for no reason.
