@@ -238,7 +238,7 @@ Panel {
         var body = label(action.name) + " failed to come up, left disconnected"
         if ((code === 124 || code === 137) && others.length) body = label(action.name) + " timed out, restoring " + labels(others)
         else if (code === 124 || code === 137) body = label(action.name) + " timed out, left disconnected"
-        else if (code === 3 && others.length) body = label(action.name) + " failed to come up, back on " + labels(others)
+        else if (code === 3 && others.length) body = "Switch to " + label(action.name) + " failed, back on " + labels(others)
         else if (code === 4 && others.length === 1) body = label(action.name) + " failed to come up and " + labels(others) + " could not be restored, disconnected"
         else if (code === 4 && others.length) body = label(action.name) + " failed to come up and not all of " + labels(others) + " could be restored"
         Util.execArgv(supervised(5, ["notify", "critical", body]))
@@ -261,11 +261,11 @@ Panel {
     if (!t || t.active) return
     var others = []
     if (exclusive) for (var i = 0; i < activeUuids.length; i++) if (activeUuids[i] !== t.uuid) others.push(activeUuids[i])
-    // The helper's own worst case is 72 s plus 40 s per other (each nmcli
+    // The helper's own worst case is 80 s plus 40 s per other (each nmcli
     // step under its own timeout, see wg-helper.sh), so this deadline only
     // fires when something outside nmcli hangs. If it does, the helper's
     // trap restores the others in a process the final KILL does not reach.
-    runAction(supervised(75 + 40 * others.length, ["up", t.uuid].concat(others)),
+    runAction(supervised(85 + 40 * others.length, ["up", t.uuid].concat(others)),
       { kind: "connect", uuid: t.uuid, name: t.name, switched: others.length > 0, otherNames: others.map(nameOf) })
   }
 

@@ -15,9 +15,11 @@
 #   stats IFACE               rx and tx byte counters of a kernel interface
 #   ip                        the exit IPv4 address, or nothing
 #   up UUID [OTHER...]        bring the OTHERs that are active down, then UUID
-#                             up. If UUID fails it is taken down and the OTHERs
-#                             that were active are brought up again. Exit 0
-#                             UUID active, 1 failed with no OTHER active before,
+#                             up. If an OTHER is still active after its down,
+#                             UUID is not touched; if UUID fails it is taken
+#                             down. Either way the OTHERs that were active are
+#                             brought up again. Exit 0 UUID active and every
+#                             OTHER down, 1 failed with no OTHER active before,
 #                             3 failed and every OTHER active again, 4 failed
 #                             and some OTHER not active. Codes come from the
 #                             active connections nmcli reports, never from the
@@ -47,8 +49,8 @@ NM_DOWN_WAIT=10        # seconds nmcli waits for a deactivation
 NM_UP_WAIT=20          # seconds nmcli waits for an activation
 NM_QUERY_WAIT=5        # seconds for the active-connections query
 # Worst cases, each step bounded by `timeout -k 3`: a down 15 s, an up 25 s,
-# a query 8 s. `up` with N others: 72 + 40 N s (Panel.qml's deadline is
-# 75 + 40 N). The restore after a signal: 35 + 25 N s.
+# a query 8 s. `up` with N others: 80 + 40 N s (Panel.qml's deadline is
+# 85 + 40 N). The restore after a signal: 35 + 25 N s.
 GLYPH="󰖂"
 
 clip() { printf '%s' "$1" | tr -d '\000-\037\177' | head -c "$2"; }
@@ -160,6 +162,7 @@ check_uuids() {
 # process group, started in the background and waited for. A signal then
 # interrupts `wait` and its trap runs at once, not after the step.
 step=''
+untouched=''
 run() {
   b=$1; shift
   timeout -k 3 "$b" "$@" &
@@ -184,10 +187,11 @@ open_scratch() {
   trap 'rm -f "$scratch"' EXIT
 }
 
-# Takes TARGET down and brings back every PREV that is not active, then
-# exits with the verified result: 1 no PREV, 3 every PREV active, 4 not.
+# Takes TARGET down (unless it was never brought up) and brings back every
+# PREV that is not active, then exits with the verified result: 1 no PREV,
+# 3 every PREV active, 4 not.
 restore() {
-  nm_down "$target"
+  [ -n "$untouched" ] || nm_down "$target"
   [ -n "$prev" ] || exit 1
   todo=$prev
   if query_active; then
@@ -226,11 +230,26 @@ cmd_up() {
     for x in "$@"; do is_active "$x" && prev="$prev $x"; done
   fi
   trap interrupted TERM INT HUP
-  for x in $prev; do nm_down "$x"; done
-  # Up and verified active, or up and the check could not run.
+  failed=''
+  for x in $prev; do nm_down "$x" || failed=1; done
+  # Every OTHER must be down before the target goes up, so two gateways are
+  # never active at once. When the check cannot run, the exit codes decide.
+  if query_active; then
+    failed=''
+    for x in $prev; do is_active "$x" && failed=1; done
+  fi
+  if [ -n "$failed" ]; then
+    untouched=1
+    restore
+  fi
+  # Up, verified active and every OTHER still down, or up and the check
+  # could not run.
   if nm_up "$target"; then
     query_active || exit 0
-    is_active "$target" && exit 0
+    failed=''
+    is_active "$target" || failed=1
+    for x in $prev; do is_active "$x" && failed=1; done
+    [ -n "$failed" ] || exit 0
   fi
   # A failed activation goes back down so NetworkManager does not keep
   # retrying it, and the previous tunnels come back so a failed switch does

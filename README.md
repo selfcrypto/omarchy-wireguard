@@ -118,9 +118,12 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
 - Deadlines: each operation has a wall-clock limit that covers its whole
   process group (`timeout` runs the helper as a group leader and signals the
   group, then kills it). Discovery 10 s, byte counters 5 s, exit IP 10 s, a
-  switch 75 s plus 40 s per extra tunnel, a disconnect 25 s, toasts 15 s.
+  switch 85 s plus 40 s per extra tunnel, a disconnect 25 s, toasts 15 s.
   Inside the helper every `nmcli` call has its own `timeout`, so a switch
   ends by itself before its deadline.
+- A switch brings the new tunnel up only once NetworkManager reports every
+  previous tunnel down, and reports success only when the new one is active
+  and the previous ones are not.
 - A failed switch brings back the tunnels that were active before it, read
   from NetworkManager's active connections, and checks they are up again.
   If the switch is interrupted (deadline, TERM, INT or HUP), the helper runs

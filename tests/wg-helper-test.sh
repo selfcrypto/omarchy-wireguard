@@ -9,6 +9,7 @@
 # Profiles are letters; profile X has the UUID xxxxxxxx-0000-4000-8000-00000000000x.
 # Knobs, each a list like "|A|B|":
 #   FAIL_UP        `up` exits 4, profile stays down
+#   UP_ERROR_ACTIVE `up` exits 4, profile comes up anyway
 #   UP_NOT_ACTIVE  `up` exits 0, profile stays down
 #   SLOW_UP        `up` sleeps 30 s first
 #   LAG_UP         `up` sleeps 4 s first, then succeeds
@@ -50,6 +51,7 @@ case "$4" in
     has "${FAIL_UP:-}" && exit 4
     has "${UP_NOT_ACTIVE:-}" && exit 0
     grep -qixF "$u" "$NMCLI_STATE" || printf '%s\n' "$u" >> "$NMCLI_STATE"
+    has "${UP_ERROR_ACTIVE:-}" && exit 4
     exit 0 ;;
   down)
     has "${FAIL_DOWN:-}" && exit 10
@@ -85,10 +87,12 @@ pass=0
 knobs() {
   FAIL_UP=${FAIL_UP:-} UP_NOT_ACTIVE=${UP_NOT_ACTIVE:-} SLOW_UP=${SLOW_UP:-} LAG_UP=${LAG_UP:-}
   FAIL_DOWN=${FAIL_DOWN:-} DOWN_GONE=${DOWN_GONE:-} FAIL_QUERY=${FAIL_QUERY:-}
-  export FAIL_UP UP_NOT_ACTIVE SLOW_UP LAG_UP FAIL_DOWN DOWN_GONE FAIL_QUERY
+  UP_ERROR_ACTIVE=${UP_ERROR_ACTIVE:-}
+  export FAIL_UP UP_NOT_ACTIVE SLOW_UP LAG_UP FAIL_DOWN DOWN_GONE FAIL_QUERY UP_ERROR_ACTIVE
 }
 reset_knobs() {
   FAIL_UP='' UP_NOT_ACTIVE='' SLOW_UP='' LAG_UP='' FAIL_DOWN='' DOWN_GONE='' FAIL_QUERY=''
+  UP_ERROR_ACTIVE=''
 }
 
 # Sets the active profiles, e.g. `active B C`.
@@ -151,9 +155,21 @@ active B C; FAIL_UP="|A|C|"
 check "switch fails, one of two restores fails, both tried" 4 \
   "$(dn B; dn C; up A; dn A; up B; up C)" "B" -- up "$A" "$B" "$C"
 
-active B C; FAIL_UP="|A|"; FAIL_DOWN="|B|"
-check "other that stayed up is not brought up again, still counts as back" 3 \
-  "$(dn B; dn C; up A; dn A; up C)" "BC" -- up "$A" "$B" "$C"
+# Exclusive switching: a previous tunnel that is still up after its down
+# stops the switch before the target is touched, and the others come back.
+active B; FAIL_DOWN="|B|"
+check "previous tunnel stays up: target not activated, 3" 3 "$(dn B)" "B" -- up "$A" "$B"
+
+active B C; FAIL_DOWN="|B|"
+check "one of two previous stays up: the other comes back, 3" 3 \
+  "$(dn B; dn C; up C)" "BC" -- up "$A" "$B" "$C"
+
+active B C; FAIL_DOWN="|B|"; UP_NOT_ACTIVE="|C|"
+check "one previous stays up, the other does not come back: 4" 4 \
+  "$(dn B; dn C; up C)" "B" -- up "$A" "$B" "$C"
+
+active B; FAIL_QUERY=1; FAIL_DOWN="|B|"
+check "query fails and a down fails: target not activated, 4" 4 "$(dn B; up B)" "B" -- up "$A" "$B"
 
 active B; FAIL_UP="|A|"; DOWN_GONE="|B|"
 check "other whose down errored but went down is restored" 3 \
