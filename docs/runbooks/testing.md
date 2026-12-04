@@ -1,8 +1,9 @@
 # Testing
 
 Static checks and the helper test (the lint warnings about unqualified access and `QObject`
-members are the baseline). `tests/wg-helper-test.sh` runs `wg-helper.sh up` against a fake
-`nmcli` that only logs its calls, so it never touches the network:
+members are the baseline, 60 on 2026-12-04). `tests/wg-helper-test.sh` runs `wg-helper.sh up`,
+`down` and `list` against a fake `nmcli` that logs its calls and keeps the active set in a file,
+so it never touches the network. It takes about 10 s (three cases send signals mid-switch):
 
 ```bash
 sh -n wg-helper.sh

@@ -71,7 +71,7 @@ Settings live on the widget's entry in `~/.config/omarchy/shell.json` and are
 set with `omarchy bar set`:
 
 ```bash
-omarchy bar set io.github.selfcrypto.wireguard defaultTunnel my-gateway
+omarchy bar set io.github.selfcrypto.wireguard defaultTunnel my-gateway   # or its UUID
 omarchy bar set io.github.selfcrypto.wireguard exclusive false --json
 omarchy bar set io.github.selfcrypto.wireguard notifications false --json
 omarchy bar set io.github.selfcrypto.wireguard refreshIntervalSec 5
@@ -79,7 +79,7 @@ omarchy bar set io.github.selfcrypto.wireguard refreshIntervalSec 5
 
 | Key | Meaning | Default |
 |---|---|---|
-| `defaultTunnel` | NetworkManager connection name the switch / right-click / `on` bring up | first profile |
+| `defaultTunnel` | NetworkManager connection UUID or name the switch / right-click / `on` bring up (the star stores the UUID; a shared name picks the first profile with it) | first profile |
 | `exclusive` | bring every other tunnel down before bringing one up | `true` |
 | `notifications` | notification after every connect, switch, disconnect or failure | `true` |
 | `refreshIntervalSec` | status poll interval, 2–60 s | `3` |
@@ -88,13 +88,16 @@ omarchy bar set io.github.selfcrypto.wireguard refreshIntervalSec 5
 
 ```bash
 omarchy-shell io.github.selfcrypto.wireguard status          # "gateway" or "disconnected"
-omarchy-shell io.github.selfcrypto.wireguard list            # JSON: tunnels, active, default
+omarchy-shell io.github.selfcrypto.wireguard list            # JSON: tunnels with UUIDs, active, default
 omarchy-shell io.github.selfcrypto.wireguard on | off        # default tunnel up / everything down
-omarchy-shell io.github.selfcrypto.wireguard up <name>
-omarchy-shell io.github.selfcrypto.wireguard down <name>
-omarchy-shell io.github.selfcrypto.wireguard setDefault <name>
+omarchy-shell io.github.selfcrypto.wireguard up <name|uuid>
+omarchy-shell io.github.selfcrypto.wireguard down <name|uuid>
+omarchy-shell io.github.selfcrypto.wireguard setDefault <name|uuid>
 omarchy-shell io.github.selfcrypto.wireguard toggle          # the panel
 ```
+
+`up`, `down` and `setDefault` take a name or a UUID from `list`. A name two
+profiles share is refused (`ambiguous name: ...`); pass the UUID instead.
 
 ## Requirements and dependencies
 
@@ -115,10 +118,17 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
 - Deadlines: each operation has a wall-clock limit that covers its whole
   process group (`timeout` runs the helper as a group leader and signals the
   group, then kills it). Discovery 10 s, byte counters 5 s, exit IP 10 s, a
-  switch 40 s plus 30 s per extra tunnel (down, and up again if the switch
-  fails), toasts 15 s.
-- Fixed argv: tunnel names travel as arguments, never inside a script,
-  and only names returned by the last discovery are passed on.
+  switch 75 s plus 40 s per extra tunnel, a disconnect 25 s, toasts 15 s.
+  Inside the helper every `nmcli` call has its own `timeout`, so a switch
+  ends by itself before its deadline.
+- A failed switch brings back the tunnels that were active before it, read
+  from NetworkManager's active connections, and checks they are up again.
+  If the switch is interrupted (deadline, TERM, INT or HUP), the helper runs
+  the same restore in a process group of its own, so the final KILL does not
+  stop it.
+- Fixed argv: profiles travel as UUIDs in arguments, never inside a script,
+  and only UUIDs returned by the last discovery are passed on. Names are
+  only shown, because NetworkManager lets two profiles share one.
 - Bounded, validated output: discovery lists at most 32 profiles, clips
   names to 256 bytes and endpoints to 253, accepts interface names only when
   they satisfy the kernel's own rules (1–15 bytes, no `/`, `:` or whitespace)

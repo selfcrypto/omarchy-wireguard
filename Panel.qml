@@ -16,9 +16,15 @@ import qs.Ui
 //
 // One tunnel at a time by default (`exclusive`): bringing one up takes the
 // others down first, because two full-tunnel gateways at once route each
-// other's packets into the void. `defaultTunnel` is the one the power switch,
-// a right-click on the icon and the IPC `on` call bring up: star a row (or
-// press d while connected), or `omarchy bar set <id> defaultTunnel <name>`.
+// other's packets into the void. The `defaultTunnel` setting names the one the
+// power switch, a right-click on the icon and the IPC `on` call bring up: star
+// a row (or press d while connected), which stores its UUID, or
+// `omarchy bar set <id> defaultTunnel <uuid or name>`.
+//
+// A profile is identified by its NetworkManager UUID everywhere: state,
+// actions and every helper call. Names are only shown, because two profiles
+// can share one. An IPC caller may give a name; it is resolved through the
+// last discovery and refused when no profile or more than one has it.
 //
 // Every action ends in a toast (`notifications`, on by default): a connect is
 // announced with the exit IP once it has been fetched (and flagged when an
@@ -41,7 +47,7 @@ Panel {
   ipcTarget: "io.github.selfcrypto.wireguard"
   manageIpc: false
 
-  // Straight from NetworkManager: [{ name, active, iface, host, since }].
+  // Straight from NetworkManager: [{ uuid, name, active, iface, host, since }].
   property var tunnels: []
   property bool discovered: false
 
@@ -61,33 +67,40 @@ Panel {
 
   function isIface(s) { return /^[^\/:\s]{1,15}$/.test(String(s)) && s !== "." && s !== ".." }
   function isHost(s) { return /^[\[\]A-Za-z0-9.:-]{1,253}$/.test(String(s)) }
+  function isUuid(s) { return typeof s === "string" && /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/.test(s) }
   function isName(s) { return typeof s === "string" && s.length > 0 && s.length <= maxNameChars && !/[\x00-\x1f\x7f]/.test(s) }
   function clip(s, n) { s = String(s); return s.length > n ? s.slice(0, n - 1) + "…" : s }
   function label(name) { return clip(name, maxLabelChars) }
   function labels(names) { return clip(names.map(label).join(", "), maxLineChars) }
   readonly property bool exclusive: root.setting("exclusive", true) !== false
   readonly property bool notifications: root.setting("notifications", true) !== false
-  readonly property var activeNames: {
+  readonly property var activeUuids: {
     var out = []
-    for (var i = 0; i < tunnels.length; i++) if (tunnels[i].active) out.push(tunnels[i].name)
+    for (var i = 0; i < tunnels.length; i++) if (tunnels[i].active) out.push(tunnels[i].uuid)
     return out
   }
-  readonly property string activeTunnel: activeNames.length ? activeNames[0] : ""
-  readonly property bool connected: activeTunnel !== ""
+  readonly property var activeNames: activeUuids.map(nameOf)
+  readonly property string activeUuid: activeUuids.length ? activeUuids[0] : ""
+  readonly property bool connected: activeUuid !== ""
 
-  // Validated against the discovered profiles so a stale setting can never
-  // leave the switch pointing at nothing; empty falls back to the first one.
-  readonly property string defaultTunnel: {
+  // The setting holds a UUID (what the star writes) or a name (what a user
+  // may type; the first profile with it in NetworkManager's order). Validated
+  // against the discovered profiles so a stale setting can never leave the
+  // switch pointing at nothing; empty or unknown falls back to the first one.
+  readonly property string defaultUuid: {
     var want = String(root.setting("defaultTunnel", ""))
-    for (var i = 0; i < tunnels.length; i++) if (tunnels[i].name === want) return want
-    return tunnels.length ? tunnels[0].name : ""
+    var t = tunnelByUuid(want)
+    if (t) return t.uuid
+    for (var i = 0; i < tunnels.length; i++) if (tunnels[i].name === want) return tunnels[i].uuid
+    return tunnels.length ? tunnels[0].uuid : ""
   }
+  readonly property string defaultName: nameOf(defaultUuid)
   // Default first, the rest in NetworkManager's order: the top row and "1"
   // are always the one that kicks in.
   readonly property var orderedTunnels: {
     var out = []
-    for (var i = 0; i < tunnels.length; i++) if (tunnels[i].name === defaultTunnel) out.push(tunnels[i])
-    for (var j = 0; j < tunnels.length; j++) if (tunnels[j].name !== defaultTunnel) out.push(tunnels[j])
+    for (var i = 0; i < tunnels.length; i++) if (tunnels[i].uuid === defaultUuid) out.push(tunnels[i])
+    for (var j = 0; j < tunnels.length; j++) if (tunnels[j].uuid !== defaultUuid) out.push(tunnels[j])
     return out
   }
   property bool defaultSaving: false
@@ -117,8 +130,7 @@ Panel {
   readonly property color hoverFill: Style.hoverFillFor(foreground, accent)
 
   readonly property var activeInfo: {
-    for (var i = 0; i < tunnels.length; i++) if (tunnels[i].name === activeTunnel) return tunnels[i]
-    return null
+    return tunnelByUuid(activeUuid)
   }
   readonly property double connSince: activeInfo ? activeInfo.since : 0
   readonly property bool hostIsIp: activeInfo !== null && isIpLiteral(activeInfo.host)
@@ -181,9 +193,24 @@ Panel {
     actionProc.running = true
   }
 
-  function knownTunnel(name) {
-    for (var i = 0; i < tunnels.length; i++) if (tunnels[i].name === name) return true
-    return false
+  function tunnelByUuid(uuid) {
+    if (!isUuid(uuid)) return null
+    var u = uuid.toLowerCase()
+    for (var i = 0; i < tunnels.length; i++) if (tunnels[i].uuid.toLowerCase() === u) return tunnels[i]
+    return null
+  }
+  function nameOf(uuid) { var t = tunnelByUuid(uuid); return t ? t.name : "" }
+
+  // An IPC argument: a UUID, or a name exactly one discovered profile has.
+  // Returns { uuid } or { error } with the reply for the caller.
+  function resolveTunnel(arg) {
+    var s = String(arg)
+    var t = tunnelByUuid(s)
+    if (t) return { uuid: t.uuid }
+    var hits = tunnels.filter(function(x) { return x.name === s })
+    if (hits.length === 1) return { uuid: hits[0].uuid }
+    if (hits.length === 0) return { error: "unknown tunnel: " + label(s) }
+    return { error: "ambiguous name: " + label(s) + " is shared by " + hits.length + " profiles, use a UUID from list" }
   }
 
   // Canonical IPv4 only: four octets 0-255, no leading zeros.
@@ -191,10 +218,9 @@ Panel {
 
   // The endpoint a connect toast checks the exit IP against; empty when the
   // profile's endpoint is a hostname, which the panel does not verify either.
-  function expectedHostFor(name) {
-    for (var i = 0; i < tunnels.length; i++)
-      if (tunnels[i].name === name && isIpLiteral(tunnels[i].host)) return tunnels[i].host
-    return ""
+  function expectedHostFor(uuid) {
+    var t = tunnelByUuid(uuid)
+    return t && isIpLiteral(t.host) ? t.host : ""
   }
 
   // Detached (Util.execArgv: argv only, no shell re-tokenising) so a slow exit-IP
@@ -202,21 +228,24 @@ Panel {
   // still under its own `timeout`, so the lookup cannot outlive its deadline.
   // `code` is the helper's exit code, -1 when it did not exit normally. A
   // failed switch exits 3 when the tunnels it took down are back up and 4
-  // when one of them is not.
+  // when one of them is not. 124 and 137 are the deadline: the helper then
+  // restores the previous tunnels in a process of its own.
   function notifyOutcome(action, ok, code) {
     if (!notifications || !action) return
     if (action.kind === "connect") {
       if (!ok) {
-        var others = action.others || []
+        var others = action.otherNames || []
         var body = label(action.name) + " failed to come up, left disconnected"
-        if (code === 3 && others.length) body = label(action.name) + " failed to come up, back on " + labels(others)
+        if ((code === 124 || code === 137) && others.length) body = label(action.name) + " timed out, restoring " + labels(others)
+        else if (code === 124 || code === 137) body = label(action.name) + " timed out, left disconnected"
+        else if (code === 3 && others.length) body = label(action.name) + " failed to come up, back on " + labels(others)
         else if (code === 4 && others.length === 1) body = label(action.name) + " failed to come up and " + labels(others) + " could not be restored, disconnected"
         else if (code === 4 && others.length) body = label(action.name) + " failed to come up and not all of " + labels(others) + " could be restored"
         Util.execArgv(supervised(5, ["notify", "critical", body]))
         return
       }
       var lead = (action.switched ? "Switched to " : "Connected to ") + label(action.name)
-      Util.execArgv(supervised(15, ["notify-connect", lead, expectedHostFor(action.name)]))
+      Util.execArgv(supervised(15, ["notify-connect", lead, expectedHostFor(action.uuid)]))
       return
     }
     var names = labels(action.names)
@@ -225,46 +254,53 @@ Panel {
       : ["notify", "critical", "Could not bring down " + names]))
   }
 
-  // Names travel as arguments, never inside a script, and only names that
+  // UUIDs travel as arguments, never inside a script, and only UUIDs that
   // came out of the last discovery are ever passed on.
-  function connectTo(name) {
-    if (!knownTunnel(name) || name === activeTunnel) return
+  function connectTo(uuid) {
+    var t = tunnelByUuid(uuid)
+    if (!t || t.active) return
     var others = []
-    if (exclusive) for (var i = 0; i < activeNames.length; i++) if (activeNames[i] !== name) others.push(activeNames[i])
-    // Others down (10 s each), target up (20 s), a failed target down again
-    // (10 s), the others up again (20 s each), plus 10 s of margin: the
-    // deadline covers the worst case of a failed exclusive switch.
-    runAction(supervised(40 + 30 * others.length, ["up", name].concat(others)),
-      { kind: "connect", name: name, switched: others.length > 0, others: others })
+    if (exclusive) for (var i = 0; i < activeUuids.length; i++) if (activeUuids[i] !== t.uuid) others.push(activeUuids[i])
+    // The helper's own worst case is 72 s plus 40 s per other (each nmcli
+    // step under its own timeout, see wg-helper.sh), so this deadline only
+    // fires when something outside nmcli hangs. If it does, the helper's
+    // trap restores the others in a process the final KILL does not reach.
+    runAction(supervised(75 + 40 * others.length, ["up", t.uuid].concat(others)),
+      { kind: "connect", uuid: t.uuid, name: t.name, switched: others.length > 0, otherNames: others.map(nameOf) })
   }
 
-  function disconnectFrom(name) {
-    if (activeNames.indexOf(name) === -1) return
-    runAction(supervised(15, ["down", name]), { kind: "disconnect", names: [name] })
+  // A deactivation (15 s) per tunnel and one state check (8 s).
+  function disconnectFrom(uuid) {
+    var t = tunnelByUuid(uuid)
+    if (!t || !t.active) return
+    runAction(supervised(25, ["down", t.uuid]), { kind: "disconnect", names: [t.name] })
   }
 
   function disconnectAll() {
     if (!connected) return
-    runAction(supervised(5 + 10 * activeNames.length, ["down"].concat(activeNames)),
+    runAction(supervised(10 + 15 * activeUuids.length, ["down"].concat(activeUuids)),
       { kind: "disconnect", names: activeNames.slice() })
   }
 
-  function togglePower() { connected ? disconnectAll() : connectTo(defaultTunnel) }
+  function togglePower() { connected ? disconnectAll() : connectTo(defaultUuid) }
 
   // Persist through the shell's own writer so shell.json stays canonical; the
   // bar then pushes the new `settings` into this widget live, which is what
-  // flips `defaultTunnel`, so there is no local state to keep in sync.
-  function setDefault(name) {
-    if (name === defaultTunnel || defaultProc.running || !knownTunnel(name)) return
+  // flips `defaultUuid`, so there is no local state to keep in sync. The
+  // UUID is stored, so a profile that shares its name stays the default.
+  function setDefault(uuid) {
+    var t = tunnelByUuid(uuid)
+    if (!t || t.uuid === defaultUuid || defaultProc.running) return
     defaultSaving = true
-    defaultProc.command = ["timeout", "-k", "3", "15", "omarchy", "bar", "set", root.moduleName, "defaultTunnel", name]
+    defaultProc.command = ["timeout", "-k", "3", "15", "omarchy", "bar", "set", root.moduleName, "defaultTunnel", t.uuid]
     defaultProc.running = true
   }
 
   // Bounded by construction (at most maxProfiles entries of capped fields);
   // the hard ceiling is there so no reply can grow past it regardless.
   function tunnelsJson() {
-    return clipIpc(JSON.stringify({ exclusive: exclusive, defaultTunnel: defaultTunnel, active: activeNames, tunnels: tunnels }))
+    return clipIpc(JSON.stringify({ exclusive: exclusive, defaultTunnel: defaultName, defaultUuid: defaultUuid,
+      active: activeNames, activeUuids: activeUuids, tunnels: tunnels }))
   }
   function clipIpc(s) { return s.length > maxIpcChars ? s.slice(0, maxIpcChars) : s }
 
@@ -286,9 +322,11 @@ Panel {
         var list = []
         for (var i = 0; i < parsed.length && list.length < root.maxProfiles; i++) {
           var e = parsed[i]
-          if (!e || !root.isName(e.name)) continue
+          if (!e || !root.isName(e.name) || !root.isUuid(e.uuid)) continue
+          if (list.some(function(x) { return x.uuid.toLowerCase() === e.uuid.toLowerCase() })) continue
           var since = Number(e.since)
           list.push({
+            uuid: e.uuid,
             name: e.name,
             active: e.active === true,
             iface: root.isIface(e.iface) ? e.iface : "",
@@ -296,10 +334,10 @@ Panel {
             since: isFinite(since) && since > 0 ? since : 0
           })
         }
-        var previous = root.activeTunnel
+        var previous = root.activeUuid
         root.tunnels = list
         root.discovered = true
-        if (root.activeTunnel !== previous) {
+        if (root.activeUuid !== previous) {
           root.resetLiveStats()
           if (root.opened) {
             root.sampleTraffic()
@@ -412,12 +450,18 @@ Panel {
     function refresh(): string { root.refresh(); return "ok" }
     function status(): string { return root.connected ? root.clipIpc(root.activeNames.join(",")) : "disconnected" }
     function list(): string { return root.tunnelsJson() }
-    function on(): string { if (!root.connected) root.connectTo(root.defaultTunnel); return "ok" }
+    function on(): string { if (!root.connected) root.connectTo(root.defaultUuid); return "ok" }
     function off(): string { root.disconnectAll(); return "ok" }
-    function up(name: string): string { if (!root.knownTunnel(name)) return "unknown tunnel: " + name; root.connectTo(name); return "ok" }
-    function down(name: string): string { root.disconnectFrom(name); return "ok" }
-    function defaultTunnel(): string { return root.defaultTunnel }
-    function setDefault(name: string): string { root.setDefault(name); return root.defaultTunnel === name ? "ok" : (root.knownTunnel(name) ? "saving" : "unknown tunnel: " + name) }
+    // NAME is a UUID or a name; an unknown or shared name is refused.
+    function up(name: string): string { var r = root.resolveTunnel(name); if (r.error) return r.error; root.connectTo(r.uuid); return "ok" }
+    function down(name: string): string { var r = root.resolveTunnel(name); if (r.error) return r.error; root.disconnectFrom(r.uuid); return "ok" }
+    function defaultTunnel(): string { return root.defaultName }
+    function setDefault(name: string): string {
+      var r = root.resolveTunnel(name)
+      if (r.error) return r.error
+      root.setDefault(r.uuid)
+      return root.defaultUuid === r.uuid ? "ok" : "saving"
+    }
   }
 
   implicitWidth: button.implicitWidth
@@ -513,8 +557,8 @@ Panel {
     activeColor: root.accent
     tooltipText: root.connected
       ? "WireGuard: " + root.labels(root.activeNames)
-      : (root.defaultTunnel !== ""
-        ? "WireGuard: disconnected · right-click → " + root.label(root.defaultTunnel)
+      : (root.defaultUuid !== ""
+        ? "WireGuard: disconnected · right-click → " + root.label(root.defaultName)
         : "WireGuard: no profiles in NetworkManager")
     onPressed: function(buttonCode) {
       if (buttonCode === Qt.RightButton) root.togglePower()
@@ -541,8 +585,8 @@ Panel {
       onTextKey: function(t) {
         var n = parseInt(t, 10)
         if (t === "t" || t === "T") root.togglePower()
-        else if (n >= 1 && n <= root.orderedTunnels.length) root.connectTo(root.orderedTunnels[n - 1].name)
-        else if ((t === "d" || t === "D") && root.connected) root.setDefault(root.activeTunnel)
+        else if (n >= 1 && n <= root.orderedTunnels.length) root.connectTo(root.orderedTunnels[n - 1].uuid)
+        else if ((t === "d" || t === "D") && root.connected) root.setDefault(root.activeUuid)
         else if (t === "r" || t === "R") { root.refresh(); root.checkIp() }
       }
 
@@ -577,7 +621,7 @@ Panel {
 
               PanelToolTip {
                 visible: powerSwitch.containsMouse
-                text: root.connected ? "Disconnect" : "Connect to " + root.label(root.defaultTunnel)
+                text: root.connected ? "Disconnect" : "Connect to " + root.label(root.defaultName)
                 fontFamily: root.fontFamily
               }
             }
@@ -607,7 +651,7 @@ Panel {
               Text {
                 Layout.fillWidth: true
                 text: root.connected ? root.labels(root.activeNames)
-                  : (root.defaultTunnel !== "" ? "Not connected. t connects " + root.label(root.defaultTunnel) : "Not connected")
+                  : (root.defaultUuid !== "" ? "Not connected. t connects " + root.label(root.defaultName) : "Not connected")
                 textFormat: Text.PlainText
                 color: root.connected ? root.foreground : root.dim
                 font.family: root.fontFamily
@@ -775,7 +819,7 @@ Panel {
                   required property var modelData
                   required property int index
                   readonly property bool isActive: modelData.active
-                  readonly property bool isDefault: modelData.name === root.defaultTunnel
+                  readonly property bool isDefault: modelData.uuid === root.defaultUuid
                   // The star sits on top of rowMouse; count its hover too so the
                   // highlight does not drop out while crossing it.
                   readonly property bool hovered: rowMouse.containsMouse || starMouse.containsMouse
@@ -789,7 +833,7 @@ Panel {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: row.isActive ? root.disconnectFrom(row.modelData.name) : root.connectTo(row.modelData.name)
+                    onClicked: row.isActive ? root.disconnectFrom(row.modelData.uuid) : root.connectTo(row.modelData.uuid)
                   }
 
                   RowLayout {
@@ -860,7 +904,7 @@ Panel {
                         anchors.margins: -Style.space(6)
                         hoverEnabled: true
                         cursorShape: row.isDefault ? Qt.ArrowCursor : Qt.PointingHandCursor
-                        onClicked: root.setDefault(row.modelData.name)
+                        onClicked: root.setDefault(row.modelData.uuid)
                       }
 
                       PanelToolTip {

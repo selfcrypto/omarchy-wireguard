@@ -30,7 +30,7 @@
         "type": "string",
         "label": "Default tunnel",
         "defaultValue": "",
-        "description": "NetworkManager connection name brought up by the power switch, a right-click on the bar icon and the IPC 'on' call. Empty: the first WireGuard profile."
+        "description": "NetworkManager connection UUID or name brought up by the power switch, a right-click on the bar icon and the IPC 'on' call. The star stores the UUID. Empty: the first WireGuard profile."
       },
       {
         "key": "exclusive",

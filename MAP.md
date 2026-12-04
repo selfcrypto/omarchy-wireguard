@@ -8,8 +8,9 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | What | Where | Also moves |
 |---|---|---|
 | How tunnels are found | `wg-helper.sh` (`list`), `Panel.qml` (`statusProc`, `refresh`) | README "How it runs things" |
-| Connecting, switching, disconnecting | `Panel.qml` (`connectTo`, `disconnectFrom`, `disconnectAll`), `wg-helper.sh` (`up`, `down`) | `tests/wg-helper-test.sh` |
-| The default tunnel | `Panel.qml` (`defaultTunnel`, `setDefault`) | README "Configuration" |
+| Connecting, switching, disconnecting | `Panel.qml` (`connectTo`, `disconnectFrom`, `disconnectAll`), `wg-helper.sh` (`cmd_up`, `cmd_down`, `restore`, `interrupted`) | `tests/wg-helper-test.sh`, deadlines in both files |
+| Profile identity (UUID), name lookup for IPC | `Panel.qml` (`tunnelByUuid`, `resolveTunnel`, `defaultUuid`), `wg-helper.sh` (`valid_uuid`) | README "IPC" |
+| The default tunnel | `Panel.qml` (`defaultUuid`, `defaultName`, `setDefault`) | README "Configuration" |
 | Traffic rates and the graph | `Panel.qml` (`trafficProc`, `rxHistory`, `TrafficGraph`), `wg-helper.sh` (`stats`) | |
 | The exit IP check | `Panel.qml` (`checkIp`, `ipProc`, `ipVerified`, `ipMismatch`), `wg-helper.sh` (`ip`) | README "Requirements and dependencies" |
 | Toasts | `Panel.qml` (`notifyOutcome`), `wg-helper.sh` (`notify`, `notify-connect`) | |
@@ -26,6 +27,6 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | `Panel.qml` | The widget: state from NetworkManager, panel, traffic graph, exit IP, toasts, IPC |
 | `AccentSwitch.qml` | On/off switch of the hero: stock size, accent track when on |
 | `wg-helper.sh` | One supervised process per operation; validates and clips everything it prints |
-| `tests/wg-helper-test.sh` | `wg-helper.sh up` against a fake `nmcli`: exit codes and the exact nmcli calls |
+| `tests/wg-helper-test.sh` | `wg-helper.sh up`, `down`, `list` against a fake `nmcli` with state: exit codes, nmcli calls, final active set, signals mid-switch |
 | `manifest.json` | Plugin id, version, settings schema, marketplace descriptions |
 | `preview.png` | Marketplace image, 1920×960, from a screenshot of the panel with sample data |

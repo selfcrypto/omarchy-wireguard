@@ -3,21 +3,24 @@
 Current state only. The next session starts here. History: `docs/history/status-journal.md`.
 Budget 15 KB.
 
-## Where things stand, 2026-12-03
+## Where things stand, 2026-12-04
 
 | Thing | State |
 |---|---|
 | Released | 1.3.0 (`a7e1b5e`), verified on the marketplace (#12623, approved 2026-10-26) |
 | In review | 1.3.2 (tag `v1.3.2`), `[Verify]` #15658 open since 2026-11-22 and retargeted from 1.3.1 on 2026-12-03, after a reviewer found that a failed exclusive switch left the previous tunnel down |
 | `main` on GitHub | 1.3.2, tag `v1.3.2` |
+| Branch `fix/uuid-and-interrupted-switch` | Profiles by UUID and a restore that survives a deadline or a signal, answer to the second review of #15658; not pushed, no version bump |
 | Installed copy | 1.3.0 plus the 1.3.1 working files (`AccentSwitch.qml`, `Panel.qml`) copied in; `omarchy plugin update` after approval |
 
 ## Pending
 
-- Approval of `[Verify]` #15658, then `omarchy plugin update io.github.selfcrypto.wireguard`. Push nothing while it is open.
+- Branch `fix/uuid-and-interrupted-switch`: live check in the shell (two profiles with one name, a failed switch, IPC `up` with a shared name), then version, tag and retarget #15658 (decision "Profiles by UUID, restore from state and through signals").
+- Approval of `[Verify]` #15658, then `omarchy plugin update io.github.selfcrypto.wireguard`. Push nothing without asking.
 
 ## Done
 
+- **2026-12-04.** On the branch: helper and panel address profiles by UUID, IPC refuses unknown and shared names, restore set and exit codes come from the active connections nmcli reports, TERM/INT/HUP mid-switch restores in a process group the outer KILL does not reach. Helper test 23 cases (fake nmcli with state).
 - **2026-12-03.** Live check of the fix with a profile that cannot activate: failed switch back on the previous tunnel, plain failure left disconnected, toasts correct. Codex review (Sol, medium): the toast for a partial restore of several tunnels no longer claims a full disconnection.
 
 - **2026-12-03.** Failed exclusive switch restores the tunnels it took down (helper exit 3 or 4,

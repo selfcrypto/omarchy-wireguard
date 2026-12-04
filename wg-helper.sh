@@ -11,18 +11,28 @@
 #
 # Commands
 #   list                      JSON array of WireGuard profiles known to
-#                             NetworkManager: [{name, active, iface, host, since}]
+#                             NetworkManager: [{uuid, name, active, iface, host, since}]
 #   stats IFACE               rx and tx byte counters of a kernel interface
 #   ip                        the exit IPv4 address, or nothing
-#   up NAME [OTHER...]        bring OTHERs down, then NAME up. If NAME fails it
-#                             is taken down and the OTHERs that went down are
-#                             brought up again. Exit 0 NAME up, 1 failed with
-#                             nothing taken down, 3 failed and every OTHER
-#                             restored, 4 failed and some OTHER not restored
-#   down NAME...              bring every NAME down
+#   up UUID [OTHER...]        bring the OTHERs that are active down, then UUID
+#                             up. If UUID fails it is taken down and the OTHERs
+#                             that were active are brought up again. Exit 0
+#                             UUID active, 1 failed with no OTHER active before,
+#                             3 failed and every OTHER active again, 4 failed
+#                             and some OTHER not active. Codes come from the
+#                             active connections nmcli reports, never from the
+#                             exit code of a deactivation. TERM, INT or HUP in
+#                             the middle start the same restore in its own
+#                             process group, so it outlives the KILL that
+#                             follows its supervisor's TERM
+#   down UUID...              bring every UUID down; exit 0 when none is active
+#   restore UUID [OTHER...]   internal: the restore of a failed or interrupted up
 #   notify URGENCY BODY       desktop toast
 #   notify-connect LEAD [IP]  connect toast that reports the exit IP and flags
 #                             a mismatch with the expected gateway IP
+#
+# Every profile is addressed by UUID: NetworkManager allows two profiles with
+# the same name, and `nmcli connection up NAME` then picks one of them.
 
 set -u
 
@@ -35,6 +45,10 @@ MAX_PEERS_BYTES=8192   # nmcli output consumed per profile
 MAX_HTTP_BYTES=4096    # Cloudflare trace response
 NM_DOWN_WAIT=10        # seconds nmcli waits for a deactivation
 NM_UP_WAIT=20          # seconds nmcli waits for an activation
+NM_QUERY_WAIT=5        # seconds for the active-connections query
+# Worst cases, each step bounded by `timeout -k 3`: a down 15 s, an up 25 s,
+# a query 8 s. `up` with N others: 72 + 40 N s (Panel.qml's deadline is
+# 75 + 40 N). The restore after a signal: 35 + 25 N s.
 GLYPH="󰖂"
 
 clip() { printf '%s' "$1" | tr -d '\000-\037\177' | head -c "$2"; }
@@ -46,6 +60,11 @@ valid_name() {
   [ -n "$1" ] || return 1
   [ "$(bytes "$1")" -le "$MAX_NAME_BYTES" ] || return 1
   [ "$(printf '%s' "$1" | tr -d '\000-\037\177')" = "$1" ]
+}
+
+# A NetworkManager connection UUID, 8-4-4-4-12 hex digits.
+valid_uuid() {
+  printf '%s' "$1" | grep -Eq '^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
 }
 
 # The kernel's dev_valid_name(): 1-15 bytes, not "." or "..", no "/", ":" or
@@ -79,7 +98,7 @@ cmd_list() {
         uuid=${line%%:*}; rest=${line#*:}
         type=${rest%%:*}; rest=${rest#*:}
         [ "$type" = wireguard ] || continue
-        case "$uuid" in ''|*[!0-9a-fA-F-]*) continue ;; esac
+        valid_uuid "$uuid" || continue
         n=$((n + 1))
         [ "$n" -le "$MAX_PROFILES" ] || break
         active=${rest%%:*}; rest=${rest#*:}
@@ -97,8 +116,8 @@ cmd_list() {
           | head -c "$MAX_PEERS_BYTES" | tr -d '\\' \
           | sed -n 's/.*endpoint=\([^ ]*\):[0-9]\{1,5\}.*/\1/p' | head -n 1)
         valid_host "$host" || host=''
-        printf '%s{"name":"%s","active":%s,"iface":"%s","host":"%s","since":%s}' \
-          "$sep" "$(json_str "$name" "$MAX_NAME_BYTES")" "$active" "$dev" "$host" "$ts"
+        printf '%s{"uuid":"%s","name":"%s","active":%s,"iface":"%s","host":"%s","since":%s}' \
+          "$sep" "$uuid" "$(json_str "$name" "$MAX_NAME_BYTES")" "$active" "$dev" "$host" "$ts"
         sep=','
       done
       printf ']\n'
@@ -129,37 +148,115 @@ cmd_ip() {
   printf '%s\n' "$ip"
 }
 
-cmd_up() {
+# UUIDs are hex digits and dashes only, so lists of them are kept as
+# space-separated strings and expanded unquoted: no word splitting or glob
+# surprise is possible.
+check_uuids() {
   [ $# -ge 1 ] && [ $# -le "$MAX_PROFILES" ] || exit 65
-  for x in "$@"; do valid_name "$x" || exit 65; done
-  target=$1; shift
-  # Each OTHER that really went down is appended to "$@", then the original
-  # list is shifted off: "$@" ends up holding exactly those, in order, each
-  # still one argv word. The for list is expanded once, before the loop.
-  n=$#
-  for x in "$@"; do
-    nmcli -w "$NM_DOWN_WAIT" connection down "$x" >/dev/null 2>&1 && set -- "$@" "$x"
-  done
-  shift "$n"
-  nmcli -w "$NM_UP_WAIT" connection up "$target" >/dev/null 2>&1 && exit 0
-  # Take a failed activation back down so NetworkManager does not keep
-  # retrying what the user just watched fail.
-  nmcli -w "$NM_DOWN_WAIT" connection down "$target" >/dev/null 2>&1
-  [ $# -gt 0 ] || exit 1
-  # Then bring back what this call took down, so a failed switch does not
-  # leave traffic on the ordinary route.
-  rc=3
-  for x in "$@"; do
-    nmcli -w "$NM_UP_WAIT" connection up "$x" >/dev/null 2>&1 || rc=4
-  done
-  exit "$rc"
+  for x in "$@"; do valid_uuid "$x" || exit 65; done
 }
 
+# run BOUND CMD...: CMD under `timeout -k 3 BOUND`, which gives it its own
+# process group, started in the background and waited for. A signal then
+# interrupts `wait` and its trap runs at once, not after the step.
+step=''
+run() {
+  b=$1; shift
+  timeout -k 3 "$b" "$@" &
+  step=$!
+  wait "$step"; r=$?
+  step=''
+  return "$r"
+}
+nm_up() { run $((NM_UP_WAIT + 2)) nmcli -w "$NM_UP_WAIT" connection up uuid "$1" >/dev/null 2>&1; }
+nm_down() { run $((NM_DOWN_WAIT + 2)) nmcli -w "$NM_DOWN_WAIT" connection down uuid "$1" >/dev/null 2>&1; }
+
+# Reads the UUIDs of the active connections into $act. Fails when nmcli
+# fails, so a caller can tell "not active" from "unknown".
+query_active() {
+  run "$NM_QUERY_WAIT" nmcli -t -f UUID connection show --active >"$scratch" 2>/dev/null || return 1
+  act=$(head -c "$MAX_LIST_BYTES" "$scratch")
+}
+is_active() { printf '%s\n' "$act" | grep -qixF "$1"; }
+
+open_scratch() {
+  scratch=$(mktemp "${TMPDIR:-/tmp}/wg-helper.XXXXXX") || exit 1
+  trap 'rm -f "$scratch"' EXIT
+}
+
+# Takes TARGET down and brings back every PREV that is not active, then
+# exits with the verified result: 1 no PREV, 3 every PREV active, 4 not.
+restore() {
+  nm_down "$target"
+  [ -n "$prev" ] || exit 1
+  todo=$prev
+  if query_active; then
+    todo=''
+    for x in $prev; do is_active "$x" || todo="$todo $x"; done
+  fi
+  for x in $todo; do nm_up "$x"; done
+  query_active || exit 4
+  for x in $prev; do is_active "$x" || exit 4; done
+  exit 3
+}
+
+# TERM, INT or HUP during a switch. The supervising `timeout` sends KILL to
+# this process group 3 s after its TERM, so the restore runs as a new
+# `timeout` (own process group, own deadline) that the KILL does not reach.
+interrupted() {
+  trap '' TERM INT HUP
+  if [ -n "$step" ]; then
+    kill -KILL -- "-$step" 2>/dev/null || kill -KILL "$step" 2>/dev/null
+    wait "$step"
+  fi
+  set -- $prev
+  timeout -k 3 $((35 + 25 * $#)) sh "$0" restore "$target" "$@" &
+  wait "$!"
+  exit "$?"
+}
+
+cmd_up() {
+  check_uuids "$@"
+  target=$1; shift
+  open_scratch
+  # The OTHERs that are really active now; all of them when that is unknown.
+  prev=$*
+  if query_active; then
+    prev=''
+    for x in "$@"; do is_active "$x" && prev="$prev $x"; done
+  fi
+  trap interrupted TERM INT HUP
+  for x in $prev; do nm_down "$x"; done
+  # Up and verified active, or up and the check could not run.
+  if nm_up "$target"; then
+    query_active || exit 0
+    is_active "$target" && exit 0
+  fi
+  # A failed activation goes back down so NetworkManager does not keep
+  # retrying it, and the previous tunnels come back so a failed switch does
+  # not leave traffic on the ordinary route.
+  restore
+}
+
+cmd_restore() {
+  check_uuids "$@"
+  target=$1; shift
+  prev=$*
+  open_scratch
+  restore
+}
+
+# Exit 0 when none of the UUIDs is active afterwards, whatever nmcli
+# returned; when that cannot be checked, 1 if any deactivation failed.
 cmd_down() {
-  [ $# -ge 1 ] && [ $# -le "$MAX_PROFILES" ] || exit 65
-  for x in "$@"; do valid_name "$x" || exit 65; done
+  check_uuids "$@"
+  open_scratch
   rc=0
-  for x in "$@"; do nmcli -w "$NM_DOWN_WAIT" connection down "$x" >/dev/null 2>&1 || rc=1; done
+  for x in "$@"; do nm_down "$x" || rc=1; done
+  if query_active; then
+    rc=0
+    for x in "$@"; do is_active "$x" && rc=1; done
+  fi
   exit "$rc"
 }
 
@@ -189,6 +286,7 @@ case "$cmd" in
   ip)             [ $# -eq 0 ] || exit 64; cmd_ip ;;
   up)             cmd_up "$@" ;;
   down)           cmd_down "$@" ;;
+  restore)        cmd_restore "$@" ;;
   notify)         [ $# -eq 2 ] || exit 64; cmd_notify "$1" "$2" ;;
   notify-connect) [ $# -ge 1 ] && [ $# -le 2 ] || exit 64; cmd_notify_connect "$@" ;;
   *)              exit 64 ;;

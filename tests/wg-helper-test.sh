@@ -1,8 +1,20 @@
 #!/bin/sh
-# Tests for `wg-helper.sh up`. A fake nmcli goes first on PATH: it logs its
-# argv (each argument in <>) and fails `connection up` / `connection down` for
-# the names listed in FAIL_UP / FAIL_DOWN ("|a|b|"). The real nmcli is never
-# called, so nothing touches this machine's network.
+# Tests for `wg-helper.sh up`, `down`, `list` and the restore after a signal.
+# A fake nmcli goes first on PATH. It keeps the active connections in a state
+# file (one UUID per line), logs every `connection up|down` argv (each
+# argument in <>) and answers `connection show --active` and the discovery
+# query. The real nmcli is never called, so nothing touches this machine's
+# network.
+#
+# Profiles are letters; profile X has the UUID xxxxxxxx-0000-4000-8000-00000000000x.
+# Knobs, each a list like "|A|B|":
+#   FAIL_UP        `up` exits 4, profile stays down
+#   UP_NOT_ACTIVE  `up` exits 0, profile stays down
+#   SLOW_UP        `up` sleeps 30 s first
+#   LAG_UP         `up` sleeps 4 s first, then succeeds
+#   FAIL_DOWN      `down` exits 10, profile stays up
+#   DOWN_GONE      `down` exits 10, profile goes down anyway
+# FAIL_QUERY=1 makes `connection show --active` fail.
 #
 #   sh tests/wg-helper-test.sh      exit 0 when every case passes, 1 otherwise
 
@@ -16,12 +28,34 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 cat > "$tmp/bin/nmcli" <<'EOF'
 #!/bin/sh
+case "$*" in
+  *"connection show --active"*)
+    [ -n "${FAIL_QUERY:-}" ] && exit 1
+    cat "$NMCLI_STATE"; exit 0 ;;
+  "-t -f UUID,TYPE,ACTIVE,TIMESTAMP,DEVICE,NAME connection show")
+    printf '%s\n' "$LIST_OUT"; exit 0 ;;
+  "-g wireguard.peers connection show uuid "*)
+    exit 0 ;;
+esac
 for a in "$@"; do printf '<%s>' "$a"; done >> "$NMCLI_LOG"
 printf '\n' >> "$NMCLI_LOG"
-eval "name=\${$#}"
+eval "u=\${$#}"
+l="|$(printf '%s' "$u" | cut -c1 | tr a-f A-F)|"
+has() { case "$1" in *"$l"*) return 0 ;; esac; return 1; }
+drop() { grep -vixF "$u" "$NMCLI_STATE" > "$NMCLI_STATE.new"; mv "$NMCLI_STATE.new" "$NMCLI_STATE"; }
 case "$4" in
-  up)   case "${FAIL_UP:-}" in *"|$name|"*) exit 4 ;; esac ;;
-  down) case "${FAIL_DOWN:-}" in *"|$name|"*) exit 10 ;; esac ;;
+  up)
+    has "${SLOW_UP:-}" && sleep 30
+    has "${LAG_UP:-}" && sleep 4
+    has "${FAIL_UP:-}" && exit 4
+    has "${UP_NOT_ACTIVE:-}" && exit 0
+    grep -qixF "$u" "$NMCLI_STATE" || printf '%s\n' "$u" >> "$NMCLI_STATE"
+    exit 0 ;;
+  down)
+    has "${FAIL_DOWN:-}" && exit 10
+    drop
+    has "${DOWN_GONE:-}" && exit 10
+    exit 0 ;;
 esac
 exit 0
 EOF
@@ -29,67 +63,176 @@ chmod +x "$tmp/bin/nmcli"
 PATH="$tmp/bin:$PATH"
 export PATH
 NMCLI_LOG="$tmp/log"
-export NMCLI_LOG
+NMCLI_STATE="$tmp/state"
+LIST_OUT=''
+export NMCLI_LOG NMCLI_STATE LIST_OUT
 
 if [ "$(command -v nmcli)" != "$tmp/bin/nmcli" ]; then
   echo "FAIL - fake nmcli is not first on PATH"
   exit 1
 fi
 
-up() { printf '<-w><20><connection><up><%s>\n' "$1"; }
-dn() { printf '<-w><10><connection><down><%s>\n' "$1"; }
+id() { printf '%s-0000-4000-8000-00000000000%s' "$(printf '%s' "$1" | tr A-F a-f | sed 's/./&&&&&&&&/')" "$(printf '%s' "$1" | tr A-F a-f)"; }
+A=$(id A) B=$(id B) C=$(id C)
+up() { printf '<-w><20><connection><up><uuid><%s>\n' "$(id "$1")"; }
+dn() { printf '<-w><10><connection><down><uuid><%s>\n' "$(id "$1")"; }
+# The state file as a sorted line of letters.
+state() { cut -c1 "$NMCLI_STATE" | tr a-f A-F | sort | tr -d '\n'; }
 
 failed=0
+pass=0
 
-# check NAME WANT_EXIT EXPECTED_LOG FAIL_UP FAIL_DOWN -- HELPER_ARGS...
-check() {
-  name=$1 want=$2 expected=$3
-  FAIL_UP=$4 FAIL_DOWN=$5
-  export FAIL_UP FAIL_DOWN
-  shift 6
-  : > "$NMCLI_LOG"
-  sh "$helper" up "$@" >/dev/null 2>&1
-  got=$?
+knobs() {
+  FAIL_UP=${FAIL_UP:-} UP_NOT_ACTIVE=${UP_NOT_ACTIVE:-} SLOW_UP=${SLOW_UP:-} LAG_UP=${LAG_UP:-}
+  FAIL_DOWN=${FAIL_DOWN:-} DOWN_GONE=${DOWN_GONE:-} FAIL_QUERY=${FAIL_QUERY:-}
+  export FAIL_UP UP_NOT_ACTIVE SLOW_UP LAG_UP FAIL_DOWN DOWN_GONE FAIL_QUERY
+}
+reset_knobs() {
+  FAIL_UP='' UP_NOT_ACTIVE='' SLOW_UP='' LAG_UP='' FAIL_DOWN='' DOWN_GONE='' FAIL_QUERY=''
+}
+
+# Sets the active profiles, e.g. `active B C`.
+active() {
+  : > "$NMCLI_STATE"
+  for x in "$@"; do id "$x" >> "$NMCLI_STATE"; printf '\n' >> "$NMCLI_STATE"; done
+}
+
+verdict() {
+  name=$1 want=$2 got=$3 expected=$4 want_state=$5
   log=$(cat "$NMCLI_LOG")
-  if [ "$got" -eq "$want" ] && [ "$log" = "$expected" ]; then
+  got_state=$(state)
+  if [ "$got" -eq "$want" ] && [ "$log" = "$expected" ] && [ "$got_state" = "$want_state" ]; then
     echo "ok   - $name"
+    pass=$((pass + 1))
   else
-    echo "FAIL - $name: exit $got (want $want)"
+    echo "FAIL - $name: exit $got (want $want), active \"$got_state\" (want \"$want_state\")"
     echo "       nmcli calls:"
     printf '%s\n' "$log" | sed 's/^/         /'
     echo "       wanted:"
     printf '%s\n' "$expected" | sed 's/^/         /'
-    failed=1
+    failed=$((failed + 1))
   fi
+  reset_knobs
 }
 
-check "plain connect ok" 0 "$(up A)" "" "" -- A
+# check NAME WANT_EXIT EXPECTED_LOG WANT_STATE -- HELPER_ARGS...
+# Knobs and the starting state are set before the call.
+check() {
+  name=$1 want=$2 expected=$3 want_state=$4
+  shift 5
+  knobs
+  : > "$NMCLI_LOG"
+  sh "$helper" "$@" >/dev/null 2>&1
+  verdict "$name" "$want" "$?" "$expected" "$want_state"
+}
 
-check "plain connect fails, target taken down" 1 \
-  "$(up A; dn A)" "|A|" "" -- A
+reset_knobs
 
-check "switch ok" 0 \
-  "$(dn B; dn C; up A)" "" "" -- A B C
+active
+check "plain connect ok" 0 "$(up A)" "A" -- up "$A"
 
-check "switch fails, restore works" 3 \
-  "$(dn B; up A; dn A; up B)" "|A|" "" -- A B
+active; FAIL_UP="|A|"
+check "plain connect fails, target taken down" 1 "$(up A; dn A)" "" -- up "$A"
 
+active B C
+check "switch ok" 0 "$(dn B; dn C; up A)" "A" -- up "$A" "$B" "$C"
+
+active B; FAIL_UP="|A|"
+check "switch fails, restore works" 3 "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"
+
+active B C; FAIL_UP="|A|"
 check "switch fails, two others restored in order" 3 \
-  "$(dn B; dn C; up A; dn A; up B; up C)" "|A|" "" -- A B C
+  "$(dn B; dn C; up A; dn A; up B; up C)" "BC" -- up "$A" "$B" "$C"
 
-check "switch fails, restore fails" 4 \
-  "$(dn B; up A; dn A; up B)" "|A|B|" "" -- A B
+active B; FAIL_UP="|A|B|"
+check "switch fails, restore fails" 4 "$(dn B; up A; dn A; up B)" "" -- up "$A" "$B"
 
+active B C; FAIL_UP="|A|C|"
 check "switch fails, one of two restores fails, both tried" 4 \
-  "$(dn B; dn C; up A; dn A; up B; up C)" "|A|C|" "" -- A B C
+  "$(dn B; dn C; up A; dn A; up B; up C)" "B" -- up "$A" "$B" "$C"
 
-check "other whose down failed is not brought up again" 3 \
-  "$(dn B; dn C; up A; dn A; up C)" "|A|" "|B|" -- A B C
+active B C; FAIL_UP="|A|"; FAIL_DOWN="|B|"
+check "other that stayed up is not brought up again, still counts as back" 3 \
+  "$(dn B; dn C; up A; dn A; up C)" "BC" -- up "$A" "$B" "$C"
 
-check "every other's down failed, plain failure" 1 \
-  "$(dn B; up A; dn A)" "|A|" "|B|" -- A B
+active B; FAIL_UP="|A|"; DOWN_GONE="|B|"
+check "other whose down errored but went down is restored" 3 \
+  "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"
 
-check "names with spaces and glob characters stay one argument" 3 \
-  "$(dn 'wg *'; up 'wg one'; dn 'wg one'; up 'wg *')" "|wg one|" "" -- "wg one" "wg *"
+active B; UP_NOT_ACTIVE="|A|"
+check "up returns 0 but target not active: restore" 3 \
+  "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"
 
-exit "$failed"
+active B; FAIL_UP="|A|"; UP_NOT_ACTIVE="|B|"
+check "restore up returns 0 but other not active: 4" 4 \
+  "$(dn B; up A; dn A; up B)" "" -- up "$A" "$B"
+
+active; FAIL_UP="|A|"
+check "other not active before is left alone" 1 "$(up A; dn A)" "" -- up "$A" "$B"
+
+active B; FAIL_QUERY=1
+check "query fails, switch ok trusted" 0 "$(dn B; up A)" "A" -- up "$A" "$B"
+
+active B; FAIL_QUERY=1; FAIL_UP="|A|"
+check "query fails, failed switch restores and cannot verify: 4" 4 \
+  "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"
+
+active
+check "a name instead of a UUID is refused" 65 "" "" -- up "wg one"
+
+active A
+check "uppercase UUID accepted" 0 "<-w><10><connection><down><uuid><$(printf '%s' "$A" | tr a-f A-F)>" "" \
+  -- down "$(printf '%s' "$A" | tr a-f A-F)"
+
+active B; DOWN_GONE="|B|"
+check "down errors but tunnel went down: ok" 0 "$(dn B)" "" -- down "$B"
+
+active B; FAIL_DOWN="|B|"
+check "down fails and tunnel stays up: 1" 1 "$(dn B)" "B" -- down "$B"
+
+# Two profiles with one name: discovery keeps both, each with its UUID.
+LIST_OUT="$A:wireguard:yes:1700000000:wg0:work
+$B:wireguard:no:0::work
+$C:vpn:no:0::other"
+got=$(sh "$helper" list)
+want="[{\"uuid\":\"$A\",\"name\":\"work\",\"active\":true,\"iface\":\"wg0\",\"host\":\"\",\"since\":1700000000},{\"uuid\":\"$B\",\"name\":\"work\",\"active\":false,\"iface\":\"\",\"host\":\"\",\"since\":0}]"
+if [ "$got" = "$want" ]; then echo "ok   - list keeps two profiles with one name, by UUID"; pass=$((pass + 1))
+else echo "FAIL - list keeps two profiles with one name, by UUID"; echo "       got:  $got"; echo "       want: $want"; failed=$((failed + 1)); fi
+LIST_OUT=''
+
+active A
+check "second of two same-name profiles is addressed by its UUID" 0 "$(dn A; up B)" "B" -- up "$B" "$A"
+
+# The supervising timeout fires while the target's up hangs. The trap kills
+# the step and restores in its own process group; the outer exit is 124.
+# wait_state STATE: up to 12 s for the restore to settle.
+wait_state() {
+  i=0
+  while [ "$(state)" != "$1" ] && [ "$i" -lt 60 ]; do sleep 0.2; i=$((i + 1)); done
+  sleep 0.5
+}
+
+active B; SLOW_UP="|A|"; knobs; : > "$NMCLI_LOG"
+timeout -k 3 1 sh "$helper" up "$A" "$B" >/dev/null 2>&1; rc=$?
+wait_state B
+verdict "deadline mid-switch: previous tunnel restored" 124 "$rc" "$(dn B; up A; dn A; up B)" "B"
+
+# The restore itself is slow, so the outer KILL (3 s after the TERM) lands
+# while it runs. The restore is in its own process group and finishes.
+active B; SLOW_UP="|A|"; LAG_UP="|B|"; knobs; : > "$NMCLI_LOG"
+timeout -k 3 1 sh "$helper" up "$A" "$B" >/dev/null 2>&1; rc=$?
+wait_state B
+verdict "outer KILL during the restore: restore still finishes" 137 "$rc" "$(dn B; up A; dn A; up B)" "B"
+
+# TERM straight to the helper: it survives, waits for the restore and exits
+# with the verified code.
+active B; SLOW_UP="|A|"; knobs; : > "$NMCLI_LOG"
+sh "$helper" up "$A" "$B" >/dev/null 2>&1 &
+pid=$!
+sleep 1
+kill -TERM "$pid"
+wait "$pid"; rc=$?
+verdict "TERM to the helper mid-switch: restored, exit 3" 3 "$rc" "$(dn B; up A; dn A; up B)" "B"
+
+echo "$pass passed, $failed failed"
+[ "$failed" -eq 0 ]
