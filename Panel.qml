@@ -123,6 +123,15 @@ Panel {
   property string publicIp: ""
   property bool ipChecking: false
   property int nowTick: 0
+  // Every change of the active tunnel (to another one or to none) starts a
+  // new generation. A traffic sample or exit-IP lookup records the generation
+  // and UUID it was started for, and its answer is dropped once either has
+  // moved on, so nothing measured through one route is shown for another.
+  property int connGen: 0
+  property var trafficFor: null    // { gen, uuid, iface } of the sample in flight
+  property var ipFor: null         // { gen, uuid } of the lookup in flight
+  property bool ipOwed: false      // a lookup starts when the stale one has ended
+  property string sampleIface: ""  // the interface rxBytes and txBytes were read from
 
   // Popup colors from the theme; the accent marks a live tunnel.
   readonly property color foreground: Commons.Color.popups.text
@@ -167,6 +176,7 @@ Panel {
   function refresh() { if (!statusProc.running) statusProc.running = true }
 
   function resetLiveStats() {
+    connGen++
     rxBytes = -1
     txBytes = -1
     rxRate = 0
@@ -176,16 +186,83 @@ Panel {
     publicIp = ""
   }
 
+  // The active tunnel changed: what was measured belongs to the old route.
+  function connectionChanged() {
+    resetLiveStats()
+    if (opened) {
+      sampleTraffic()
+      checkIp()
+    }
+  }
+
+  function isCurrent(run) { return run !== null && run.gen === connGen && run.uuid === activeUuid }
+
+  // A sample still running for an older connection is stopped; the next tick
+  // samples the current one.
   function sampleTraffic() {
-    if (!connected || trafficProc.running || !isIface(activeInfo.iface)) return
+    if (!connected || !isIface(activeInfo.iface)) return
+    if (trafficProc.running) {
+      if (!isCurrent(trafficFor) || trafficFor.iface !== activeInfo.iface) trafficProc.running = false
+      return
+    }
+    trafficFor = { gen: connGen, uuid: activeUuid, iface: activeInfo.iface }
     trafficProc.command = supervised(5, ["stats", activeInfo.iface])
     trafficProc.running = true
   }
 
+  // A rate needs both samples from one interface of the current connection.
+  function takeTraffic(text) {
+    var run = trafficFor
+    if (!isCurrent(run) || !activeInfo || activeInfo.iface !== run.iface) return
+    var lines = String(text).trim().split("\n")
+    if (lines.length < 2) return
+    var rx = Number(lines[0])
+    var tx = Number(lines[1])
+    if (!isFinite(rx) || !isFinite(tx) || rx < 0 || tx < 0) return
+    var now = Date.now()
+    if (rxBytes >= 0 && sampleIface === run.iface && now > lastSampleMs) {
+      var dt = (now - lastSampleMs) / 1000
+      rxRate = Math.max(0, (rx - rxBytes) / dt)
+      txRate = Math.max(0, (tx - txBytes) / dt)
+      rxHistory = rxHistory.concat([rxRate]).slice(-historyLength)
+      txHistory = txHistory.concat([txRate]).slice(-historyLength)
+    }
+    rxBytes = rx
+    txBytes = tx
+    lastSampleMs = now
+    sampleIface = run.iface
+  }
+
+  // A lookup still running for an older connection is stopped, and a fresh
+  // one starts from ipEnded once it has exited (Quickshell's Process reads
+  // `running` true until then).
   function checkIp() {
-    if (ipProc.running) return
+    if (ipProc.running) {
+      if (!isCurrent(ipFor)) {
+        ipOwed = true
+        ipChecking = true
+        ipProc.running = false
+      }
+      return
+    }
+    ipOwed = false
+    ipFor = { gen: connGen, uuid: activeUuid }
     ipChecking = true
     ipProc.running = true
+  }
+
+  // The helper prints one canonical IPv4 address or nothing at all.
+  function takeIp(text) {
+    if (!isCurrent(ipFor)) return
+    var ip = String(text).trim()
+    publicIp = isIpLiteral(ip) ? ip : ""
+  }
+
+  function ipEnded() {
+    ipChecking = false
+    if (!ipOwed) return
+    ipOwed = false
+    if (opened) checkIp()
   }
 
   function runAction(argv, action) {
@@ -355,13 +432,7 @@ Panel {
         root.tunnels = list
         root.discovered = true
         root.listFailed = false
-        if (root.activeUuid !== previous) {
-          root.resetLiveStats()
-          if (root.opened) {
-            root.sampleTraffic()
-            root.checkIp()
-          }
-        }
+        if (root.activeUuid !== previous) root.connectionChanged()
         root.busy = false
       }
     }
@@ -374,40 +445,18 @@ Panel {
     id: trafficProc
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: {
-        var lines = String(text).trim().split("\n")
-        if (lines.length < 2) return
-        var rx = Number(lines[0])
-        var tx = Number(lines[1])
-        if (!isFinite(rx) || !isFinite(tx) || rx < 0 || tx < 0) return
-        var now = Date.now()
-        if (root.rxBytes >= 0 && now > root.lastSampleMs) {
-          var dt = (now - root.lastSampleMs) / 1000
-          root.rxRate = Math.max(0, (rx - root.rxBytes) / dt)
-          root.txRate = Math.max(0, (tx - root.txBytes) / dt)
-          root.rxHistory = root.rxHistory.concat([root.rxRate]).slice(-root.historyLength)
-          root.txHistory = root.txHistory.concat([root.txRate]).slice(-root.historyLength)
-        }
-        root.rxBytes = rx
-        root.txBytes = tx
-        root.lastSampleMs = now
-      }
+      onStreamFinished: root.takeTraffic(text)
     }
   }
 
-  // The helper prints one canonical IPv4 address or nothing at all.
   Process {
     id: ipProc
     command: root.supervised(10, ["ip"])
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: {
-        var ip = String(text).trim()
-        root.publicIp = root.isIpLiteral(ip) ? ip : ""
-        root.ipChecking = false
-      }
+      onStreamFinished: root.takeIp(text)
     }
-    onExited: root.ipChecking = false
+    onExited: root.ipEnded()
   }
 
   Process {

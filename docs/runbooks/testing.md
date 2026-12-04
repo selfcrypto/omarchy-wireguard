@@ -3,11 +3,15 @@
 Static checks and the helper test (the lint warnings about unqualified access and `QObject`
 members are the baseline, 60 on 2026-12-04). `tests/wg-helper-test.sh` runs `wg-helper.sh up`,
 `down` and `list` against a fake `nmcli` that logs its calls and keeps the active set in a file,
-so it never touches the network. It takes about 15 s (four cases send signals mid-switch):
+so it never touches the network. It takes about 15 s (four cases send signals mid-switch).
+`tests/panel-logic-test.js` cuts the named functions and `readonly property` bindings out of
+`Panel.qml` and runs them under node (no npm packages) with stubs of Quickshell's `Process`; a
+renamed function makes it fail, so rename it in the test too:
 
 ```bash
 sh -n wg-helper.sh
 sh tests/wg-helper-test.sh
+node tests/panel-logic-test.js
 /usr/lib/qt6/bin/qmllint -I ~/.local/share/qml-imports -I /usr/lib/qt6/qml Panel.qml
 ```
 

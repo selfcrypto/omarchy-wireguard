@@ -23,7 +23,7 @@ On/off switch with the size and off look of the shell's ToggleSwitch and an
 - property knobInset L31
 - property pad L32
 
-## Panel.qml (977 lines)
+## Panel.qml (1026 lines)
 WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - property tunnels L51: Straight from NetworkManager: [{ uuid, name, active, iface, host, since }].
 - property discovered L52
@@ -65,40 +65,62 @@ WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - property publicIp L123
 - property ipChecking L124
 - property nowTick L125
-- property foreground L128: Popup colors from the theme; the accent marks a live tunnel.
-- property accent L129
-- property urgent L130
-- property dim L131
-- property fontFamily L132
-- property hoverFill L133
-- property activeInfo L135
-- property connSince L138
-- property hostIsIp L139
-- property ipMismatch L141: The exit IP must be the gateway's address; anything else is wrong.
-- property ipVerified L142
-- property sinceText L143
-- function fmtRate L153
-- function fmtBytes L159
-- function refresh L167
-- function resetLiveStats L169
-- function sampleTraffic L179
-- function checkIp L185
-- function runAction L191
-- function tunnelByUuid L199
-- function nameOf L205
-- function resolveTunnel L209: Returns { uuid } or { error } with the reply for the caller.
-- function isIpLiteral L220: Canonical IPv4 only: four octets 0-255, no leading zeros.
-- function expectedHostFor L224: profile's endpoint is a hostname, which the panel does not verify either.
-- function notifyOutcome L240: the lock (a restore after a deadline, or another panel), so nothing ran.
-- function connectTo L274: came out of the last discovery are ever passed on.
-- function disconnectFrom L290: (8 s): 18 + 15 N in the helper.
-- function disconnectAll L296
-- function togglePower L302
-- function setDefault L308: UUID is stored, so a profile that shares its name stays the default.
-- function tunnelsJson L318: the hard ceiling is there so no reply can grow past it regardless.
-- function clipIpc L322
-- component KeyCap L500: A key as printed on the keyboard, for the keys the panel answers to.
-- component TrafficGraph L522: a line, both on one scale so their sizes compare.
+- property connGen L130: moved on, so nothing measured through one route is shown for another.
+- property trafficFor L131
+- property ipFor L132
+- property ipOwed L133
+- property sampleIface L134
+- property foreground L137: Popup colors from the theme; the accent marks a live tunnel.
+- property accent L138
+- property urgent L139
+- property dim L140
+- property fontFamily L141
+- property hoverFill L142
+- property activeInfo L144
+- property connSince L147
+- property hostIsIp L148
+- property ipMismatch L150: The exit IP must be the gateway's address; anything else is wrong.
+- property ipVerified L151
+- property sinceText L152
+- function fmtRate L162
+- function fmtBytes L168
+- function refresh L176
+- function resetLiveStats L178
+- function connectionChanged L190: The active tunnel changed: what was measured belongs to the old route.
+- function isCurrent L198
+- function sampleTraffic L202: samples the current one.
+- function takeTraffic L214: A rate needs both samples from one interface of the current connection.
+- function checkIp L239: `running` true until then).
+- function takeIp L255: The helper prints one canonical IPv4 address or nothing at all.
+- function ipEnded L261
+- function runAction L268
+- function tunnelByUuid L276
+- function nameOf L282
+- function resolveTunnel L286: Returns { uuid } or { error } with the reply for the caller.
+- function isIpLiteral L297: Canonical IPv4 only: four octets 0-255, no leading zeros.
+- function expectedHostFor L301: profile's endpoint is a hostname, which the panel does not verify either.
+- function notifyOutcome L317: the lock (a restore after a deadline, or another panel), so nothing ran.
+- function connectTo L351: came out of the last discovery are ever passed on.
+- function disconnectFrom L367: (8 s): 18 + 15 N in the helper.
+- function disconnectAll L373
+- function togglePower L379
+- function setDefault L385: UUID is stored, so a profile that shares its name stays the default.
+- function tunnelsJson L395: the hard ceiling is there so no reply can grow past it regardless.
+- function clipIpc L399
+- component KeyCap L549: A key as printed on the keyboard, for the keys the panel answers to.
+- component TrafficGraph L571: a line, both on one scale so their sizes compare.
+
+## tests/panel-logic-test.js (253 lines)
+Panel logic test: runs the real functions and bindings of Panel.qml under
+- function closeBrace L23: break it, and the cut then fails to compile.
+- function functionSource L41
+- function bindingSource L48: `readonly property <type> name: <expression or { block }>` as a getter.
+- function same L71: compare their JSON instead of using deepEqual.
+- function check L75
+- function makeProc L80: A stub of Quickshell's Process: starts, stops (TERM) and finish(text).
+- function makePanel L100
+- function tunnel L137
+- function discover L140: What the discovery handler does with a new list.
 
 ## tests/wg-helper-test.sh (374 lines)
 Tests for `wg-helper.sh up`, `down`, `list` and the restore after a signal.

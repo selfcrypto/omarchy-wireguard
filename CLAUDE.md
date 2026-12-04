@@ -16,6 +16,7 @@ index). Procedures: `docs/runbooks/`. Reader-facing: `README.md`.
 | `Panel.qml` | Bar icon, panel, state, IPC |
 | `wg-helper.sh` | Every external command (nmcli, /sys counters, curl, notify-send), supervised and bounded |
 | `tests/wg-helper-test.sh` | Helper test with a fake `nmcli`; never touches the network |
+| `tests/panel-logic-test.js` | Real `Panel.qml` functions under node with `Process` stubs |
 | `manifest.json`, `preview.png`, `README.md` | What the marketplace shows |
 
 ## Where things run
@@ -38,7 +39,7 @@ index). Procedures: `docs/runbooks/`. Reader-facing: `README.md`.
 
 ## Code navigation
 
-Language servers: `qmlls-lsp` (from `[tooling]` in `repo-docs.toml`).
+Language servers: `qmlls-lsp`, `typescript-lsp` for the node test (from `[tooling]` in `repo-docs.toml`).
 
 - Symbols are found with the LSP tool, not grep: `workspaceSymbol` to find one; `goToDefinition`,
   `findReferences` and `incomingCalls` before changing a function's name, signature or behaviour.
@@ -51,7 +52,7 @@ Language servers: `qmlls-lsp` (from `[tooling]` in `repo-docs.toml`).
 
 1. Read this file and `docs/status.md`. Open `MAP.md` before grepping; grep `SYMBOLS.md` for a name.
 2. Work on a branch in this repo, never in the installed copy.
-3. Verify: `qmllint` on `Panel.qml`, `sh -n wg-helper.sh`, `sh tests/wg-helper-test.sh`, then the live check in `docs/runbooks/testing.md`.
+3. Verify: `qmllint` on `Panel.qml`, `sh -n wg-helper.sh`, `sh tests/wg-helper-test.sh`, `node tests/panel-logic-test.js`, then the live check in `docs/runbooks/testing.md`.
 4. Release as in `docs/runbooks/release.md`: version in `manifest.json`, tag, `[Verify]` issue.
 
 After any change, before the work is called done:

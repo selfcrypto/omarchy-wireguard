@@ -1,0 +1,253 @@
+// Panel logic test: runs the real functions and bindings of Panel.qml under
+// node, with Process objects stubbed the way Quickshell's Process behaves
+// (src/io/process.cpp at 2b4501a: on finish `running` turns false, then the
+// collector's streamFinished, then exited; `running = false` sends TERM and
+// the process stays running until it ends). No npm packages, no network.
+//
+//   node tests/panel-logic-test.js
+//
+// Functions and `readonly property` bindings are cut out of Panel.qml by name.
+// A name that is not found, or a cut that does not compile, fails the test:
+// a renamed function breaks this test instead of silently testing nothing.
+"use strict"
+const fs = require("node:fs")
+const path = require("node:path")
+const vm = require("node:vm")
+const assert = require("node:assert/strict")
+
+const src = fs.readFileSync(path.join(__dirname, "..", "Panel.qml"), "utf8")
+
+// From `start` (an opening brace), the index of its closing brace. Skips
+// strings and // comments; a regex literal with an unbalanced brace would
+// break it, and the cut then fails to compile.
+function closeBrace(start) {
+  let depth = 0
+  let quote = null
+  for (let j = start; j < src.length; j++) {
+    const c = src[j]
+    if (quote) {
+      if (c === "\\") j++
+      else if (c === quote) quote = null
+      continue
+    }
+    if (c === "/" && src[j + 1] === "/") { j = src.indexOf("\n", j); if (j < 0) break; continue }
+    if (c === '"' || c === "'" || c === "`") { quote = c; continue }
+    if (c === "{") depth++
+    else if (c === "}" && --depth === 0) return j
+  }
+  throw new Error("Panel.qml: unbalanced braces after offset " + start)
+}
+
+function functionSource(name) {
+  const m = new RegExp("^  function " + name + "\\(", "m").exec(src)
+  if (!m) throw new Error("Panel.qml: function " + name + " not found")
+  return src.slice(m.index, closeBrace(src.indexOf("{", m.index)) + 1)
+}
+
+// `readonly property <type> name: <expression or { block }>` as a getter.
+function bindingSource(name) {
+  const m = new RegExp("^  readonly property \\w+ " + name + ": ", "m").exec(src)
+  if (!m) throw new Error("Panel.qml: binding " + name + " not found")
+  const at = m.index + m[0].length
+  if (src[at] === "{") return "(function() " + src.slice(at, closeBrace(at) + 1) + ")"
+  return "(function() { return " + src.slice(at, src.indexOf("\n", at)) + "\n})"
+}
+
+const functions = ["supervised", "isIface", "isHost", "isUuid", "isName", "isIpLiteral", "tunnelByUuid", "nameOf",
+  "resetLiveStats", "connectionChanged", "isCurrent", "sampleTraffic", "takeTraffic", "checkIp", "takeIp", "ipEnded"]
+const bindings = ["maxProfiles", "maxNameChars", "maxIpcChars", "exclusive", "activeUuids", "activeNames",
+  "activeUuid", "connected", "defaultUuid", "defaultName", "activeInfo", "hostIsIp", "ipVerified", "ipMismatch"]
+
+// The handlers in Panel.qml must call the functions tested here.
+const wiring = [
+  "if (root.activeUuid !== previous) root.connectionChanged()",
+  "onStreamFinished: root.takeTraffic(text)",
+  "onStreamFinished: root.takeIp(text)",
+  "onExited: root.ipEnded()",
+]
+
+// Arrays made inside the vm context have another Array prototype, so
+// compare their JSON instead of using deepEqual.
+function same(a, b, msg) { assert.equal(JSON.stringify(a), JSON.stringify(b), msg) }
+
+let passed = 0
+let failed = 0
+function check(name, fn) {
+  try { fn(); passed++; console.log("ok   - " + name) } catch (e) { failed++; console.log("FAIL - " + name + "\n       " + String(e && e.message || e).split("\n").join("\n       ")) }
+}
+
+// A stub of Quickshell's Process: starts, stops (TERM) and finish(text).
+function makeProc(onStream, onExited) {
+  const p = { starts: 0, stops: 0, live: false, target: false, command: null }
+  Object.defineProperty(p, "running", {
+    get() { return this.live },
+    set(v) {
+      if (v && !this.live) { this.live = true; this.starts++ }
+      else if (v) this.target = true
+      else if (this.live) { this.target = false; this.stops++ }
+    },
+  })
+  p.finish = function(text) {
+    if (!this.live) throw new Error("finish() on a process that is not running")
+    this.live = false
+    onStream(text)
+    onExited()
+    if (this.target) { this.target = false; this.running = true }
+  }
+  return p
+}
+
+function makePanel(opts) {
+  opts = opts || {}
+  const settings = opts.settings || {}
+  const ctx = {
+    helper: "/plugin/wg-helper.sh",
+    setting: (k, d) => (k in settings ? settings[k] : d),
+    tunnels: [], listFailed: false, opened: true,
+    rxBytes: -1, txBytes: -1, rxRate: 0, txRate: 0, rxHistory: [], txHistory: [], historyLength: 30,
+    lastSampleMs: 0, publicIp: "", ipChecking: false,
+    console,
+  }
+  ctx.root = ctx
+  vm.createContext(ctx)
+  for (const b of bindings) {
+    Object.defineProperty(ctx, b, { get: vm.runInContext(bindingSource(b), ctx), configurable: true })
+  }
+  for (const f of functions) vm.runInContext(functionSource(f), ctx)
+  // Plain properties the fix adds, with their QML initial values.
+  for (const [name, re] of [["connGen", /property int connGen: (\d+)/], ["ipOwed", /property bool ipOwed: (\w+)/],
+    ["sampleIface", /property string sampleIface: "(.*)"/]]) {
+    const m = re.exec(src)
+    if (!m) throw new Error("Panel.qml: property " + name + " not found")
+    ctx[name] = name === "connGen" ? Number(m[1]) : name === "ipOwed" ? m[1] === "true" : m[1]
+  }
+  for (const name of ["trafficFor", "ipFor"]) {
+    if (!new RegExp("property var " + name + ": null").test(src)) throw new Error("Panel.qml: property " + name + " not found")
+    ctx[name] = null
+  }
+  ctx.ipProc = makeProc((t) => ctx.takeIp(t), () => ctx.ipEnded())
+  ctx.trafficProc = makeProc((t) => ctx.takeTraffic(t), () => {})
+  ctx.now = 1000000
+  ctx.Date = { now: () => ctx.now }
+  return ctx
+}
+
+const A = "aaaaaaaa-0000-4000-8000-00000000000a"
+const B = "bbbbbbbb-0000-4000-8000-00000000000b"
+function tunnel(uuid, name, active, iface, host) { return { uuid, name, active, iface: iface || "", host: host || "", since: 1700000000 } }
+
+// What the discovery handler does with a new list.
+function discover(p, list) {
+  const previous = p.activeUuid
+  p.tunnels = list
+  if (p.activeUuid !== previous) p.connectionChanged()
+}
+
+check("Panel.qml handlers call the tested functions", () => {
+  for (const w of wiring) assert.ok(src.includes(w), "missing in Panel.qml: " + w)
+})
+
+// Finding 6 of the 2026-12-04 Codex review.
+check("exit IP: a lookup sent through A is not shown for B, and B gets its own", () => {
+  const p = makePanel()
+  discover(p, [tunnel(A, "a", true, "wg0", "198.51.100.1"), tunnel(B, "b", false, "wg1", "203.0.113.2")])
+  p.checkIp()
+  assert.equal(p.ipProc.starts, 1)
+  discover(p, [tunnel(A, "a", false, "", "198.51.100.1"), tunnel(B, "b", true, "wg1", "198.51.100.1")])
+  assert.equal(p.ipProc.stops, 1, "the lookup for A is stopped")
+  assert.equal(p.ipChecking, true)
+  p.ipProc.finish("198.51.100.1\n")
+  assert.equal(p.publicIp, "", "A's answer is dropped")
+  assert.equal(p.ipVerified, false, "no false verified")
+  assert.equal(p.ipProc.starts, 2, "a fresh lookup starts for B")
+  assert.equal(p.ipChecking, true)
+  p.ipProc.finish("203.0.113.9\n")
+  assert.equal(p.publicIp, "203.0.113.9")
+  assert.equal(p.ipChecking, false)
+  assert.equal(p.ipMismatch, true)
+  assert.equal(p.ipProc.starts, 2)
+})
+
+check("exit IP: A, down, A again drops the first lookup (generation, same UUID)", () => {
+  const p = makePanel()
+  discover(p, [tunnel(A, "a", true, "wg0", "198.51.100.1")])
+  p.checkIp()
+  discover(p, [tunnel(A, "a", false, "", "198.51.100.1")])
+  discover(p, [tunnel(A, "a", true, "wg0", "198.51.100.1")])
+  p.ipProc.finish("192.0.2.7\n")
+  assert.equal(p.publicIp, "")
+  assert.equal(p.ipProc.starts, 2)
+  p.ipProc.finish("198.51.100.1\n")
+  assert.equal(p.publicIp, "198.51.100.1")
+  assert.equal(p.ipVerified, true)
+})
+
+check("exit IP: a lookup for the current tunnel is not restarted", () => {
+  const p = makePanel()
+  discover(p, [tunnel(A, "a", true, "wg0", "198.51.100.1")])
+  p.checkIp()
+  p.checkIp()
+  assert.equal(p.ipProc.stops, 0)
+  p.ipProc.finish("198.51.100.1\n")
+  assert.equal(p.publicIp, "198.51.100.1")
+  assert.equal(p.ipProc.starts, 1)
+  assert.equal(p.ipChecking, false)
+})
+
+check("exit IP: a switch while the panel is closed drops the answer and starts nothing", () => {
+  const p = makePanel()
+  discover(p, [tunnel(A, "a", true, "wg0", "198.51.100.1"), tunnel(B, "b", false, "wg1", "203.0.113.2")])
+  p.checkIp()
+  p.opened = false
+  discover(p, [tunnel(A, "a", false, ""), tunnel(B, "b", true, "wg1", "203.0.113.2")])
+  p.ipProc.finish("198.51.100.1\n")
+  assert.equal(p.publicIp, "")
+  assert.equal(p.ipChecking, false)
+  assert.equal(p.ipProc.starts, 1)
+})
+
+check("traffic: a sample of A's interface is not shown or used as B's base", () => {
+  const p = makePanel()
+  discover(p, [tunnel(A, "a", true, "wg0"), tunnel(B, "b", false, "wg1")])
+  p.sampleTraffic()
+  p.trafficProc.finish("1000\n2000\n")
+  p.now += 2000
+  p.sampleTraffic()
+  same(p.trafficProc.command.slice(-2), ["stats", "wg0"])
+  discover(p, [tunnel(A, "a", false, ""), tunnel(B, "b", true, "wg1")])
+  assert.equal(p.trafficProc.stops, 1, "A's sample in flight is stopped")
+  p.trafficProc.finish("9000000\n9000000\n")
+  assert.equal(p.rxBytes, -1, "A's late sample is dropped")
+  same(p.rxHistory, [])
+  p.now += 2000
+  p.sampleTraffic()
+  same(p.trafficProc.command.slice(-2), ["stats", "wg1"])
+  p.trafficProc.finish("100\n200\n")
+  assert.equal(p.rxBytes, 100)
+  same(p.rxHistory, [], "first sample of B is a base, not a rate")
+  p.now += 2000
+  p.sampleTraffic()
+  p.trafficProc.finish("2148\n4296\n")
+  same(p.rxHistory, [1024])
+  same(p.txHistory, [2048])
+})
+
+check("traffic: a new interface under the same UUID gives no rate across the two", () => {
+  const p = makePanel()
+  discover(p, [tunnel(A, "a", true, "wg0")])
+  p.sampleTraffic()
+  p.trafficProc.finish("5000\n5000\n")
+  p.now += 2000
+  p.sampleTraffic()
+  discover(p, [tunnel(A, "a", true, "wg7")])
+  p.trafficProc.finish("6000\n6000\n")
+  assert.equal(p.rxBytes, 5000, "the sample of the old interface is dropped")
+  p.now += 2000
+  p.sampleTraffic()
+  p.trafficProc.finish("10\n10\n")
+  same(p.rxHistory, [], "no rate from wg0's counters to wg7's")
+  assert.equal(p.rxBytes, 10)
+})
+
+console.log(passed + " passed, " + failed + " failed")
+process.exit(failed ? 1 : 0)
