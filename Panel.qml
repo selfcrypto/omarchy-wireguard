@@ -227,20 +227,25 @@ Panel {
   // lookup never holds the panel and back-to-back actions never lose a toast;
   // still under its own `timeout`, so the lookup cannot outlive its deadline.
   // `code` is the helper's exit code, -1 when it did not exit normally. A
-  // failed switch exits 3 when the tunnels it took down are back up and 4
-  // when one of them is not. 124 and 137 are the deadline: the helper then
-  // restores the previous tunnels in a process of its own.
+  // failed switch exits 1 when no other tunnel was active, 3 when the
+  // tunnels it took down are back up, 4 when one of them is not, and 5 when
+  // the failed tunnel is still active (the others then stay down). 124 and
+  // 137 are the deadline: the helper then restores in a process of its own.
   function notifyOutcome(action, ok, code) {
     if (!notifications || !action) return
     if (action.kind === "connect") {
       if (!ok) {
+        var name = label(action.name)
         var others = action.otherNames || []
-        var body = label(action.name) + " failed to come up, left disconnected"
-        if ((code === 124 || code === 137) && others.length) body = label(action.name) + " timed out, restoring " + labels(others)
-        else if (code === 124 || code === 137) body = label(action.name) + " timed out, left disconnected"
-        else if (code === 3 && others.length) body = "Switch to " + label(action.name) + " failed, back on " + labels(others)
-        else if (code === 4 && others.length === 1) body = label(action.name) + " failed to come up and " + labels(others) + " could not be restored, disconnected"
-        else if (code === 4 && others.length) body = label(action.name) + " failed to come up and not all of " + labels(others) + " could be restored"
+        var body = name + " failed to come up"
+        if ((code === 124 || code === 137) && others.length) body = name + " timed out, restoring " + labels(others)
+        else if (code === 124 || code === 137) body = name + " timed out, taking it down"
+        else if (code === 1 && action.exclusive) body = name + " failed to come up, left disconnected"
+        else if (code === 3 && others.length) body = "Switch to " + name + " failed, back on " + labels(others)
+        else if (code === 4 && others.length === 1) body = "Switch to " + name + " failed, " + labels(others) + " not confirmed back"
+        else if (code === 4 && others.length) body = "Switch to " + name + " failed, not all of " + labels(others) + " confirmed back"
+        else if (code === 5 && others.length) body = name + " failed and could not be taken down, " + labels(others) + " not restored"
+        else if (code === 5) body = name + " failed and could not be taken down"
         Util.execArgv(supervised(5, ["notify", "critical", body]))
         return
       }
@@ -266,7 +271,7 @@ Panel {
     // fires when something outside nmcli hangs. If it does, the helper's
     // trap restores the others in a process the final KILL does not reach.
     runAction(supervised(85 + 40 * others.length, ["up", t.uuid].concat(others)),
-      { kind: "connect", uuid: t.uuid, name: t.name, switched: others.length > 0, otherNames: others.map(nameOf) })
+      { kind: "connect", uuid: t.uuid, name: t.name, switched: others.length > 0, exclusive: exclusive, otherNames: others.map(nameOf) })
   }
 
   // A deactivation (15 s) per tunnel and one state check (8 s).

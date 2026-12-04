@@ -21,6 +21,7 @@ Titles are never changed once cited from another file.
 - `Failed switch restores the previous tunnels` · `docs/status.md`
 - `Profiles by UUID, restore from state and through signals` · `docs/status.md`, `README.md`
 - `Exclusive switch checks the previous tunnels are down first` · `docs/status.md`
+- `Exit 5: the failed tunnel is still active` · `docs/status.md`
 
 ## 2026-08-31 · Tunnels are discovered, not configured
 **Decision.** Every WireGuard profile NetworkManager knows is listed; the plugin stores only the default tunnel's name.
@@ -76,3 +77,8 @@ Titles are never changed once cited from another file.
 **Decision.** `wg-helper.sh up` queries the active connections after taking the OTHERs down. If one is still active, the target is not touched: the OTHERs that did go down are brought back and the helper exits 3 (every OTHER active again) or 4. When the query fails, the exit codes of the downs decide. Exit 0 needs the target active and every OTHER inactive in one query (trusted only when that query fails); anything else goes through the restore. The extra query adds 8 s to the worst case: 80 + 40 N in the helper, 85 + 40 N in the panel.
 **Why.** Codex review of the branch (finding 1): a deactivation that failed was ignored, so a switch reported success with two full-tunnel gateways active.
 **Alternative rejected.** Bringing the target up anyway and retrying the stuck down afterwards: two gateways are active in between, which is what exclusive mode exists to prevent.
+
+## 2026-12-04 · Exit 5: the failed tunnel is still active
+**Decision.** The restore after a failed `up` checks the target as well as the OTHERs. Contract of `wg-helper.sh up`: 0 target active and every OTHER inactive; 1 failed, no OTHER active before, target inactive; 3 failed, target inactive, every OTHER active again; 4 failed, target inactive, some OTHER not verified active; 5 failed and the target still active, OTHERs left down; 64/65 argument errors; 124 deadline. All from one query of the active connections; when that query fails, the exit codes of the downs and ups decide (a failed down of the target gives 5). Toasts: 1 "X failed to come up, left disconnected" (exclusive mode; "X failed to come up" otherwise), 3 "Switch to X failed, back on Y", 4 "Switch to X failed, Y not confirmed back", 5 "X failed and could not be taken down, Y not restored", 124/137 "X timed out, restoring Y" or "X timed out, taking it down", anything else "X failed to come up".
+**Why.** Codex review of the branch (finding 2): the restore ignored the result of taking the failed target down, so exit 3 (or 1, "left disconnected") came with the target still active.
+**Alternative rejected.** Reusing 4: the panel could not tell "a previous tunnel is not back" from "the failed one is still up" and would need a vague toast. Bringing the OTHERs back while the target stays up: two gateways at once, what exclusive mode exists to prevent.

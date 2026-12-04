@@ -175,6 +175,21 @@ active B; FAIL_UP="|A|"; DOWN_GONE="|B|"
 check "other whose down errored but went down is restored" 3 \
   "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"
 
+# A failed target that stays active is reported as such (5) and the
+# previous tunnels stay down, so two gateways are never up together.
+active B; UP_ERROR_ACTIVE="|A|"; FAIL_DOWN="|A|"
+check "failed target cannot be taken down: previous left down, 5" 5 \
+  "$(dn B; up A; dn A)" "A" -- up "$A" "$B"
+
+active; UP_ERROR_ACTIVE="|A|"; FAIL_DOWN="|A|"
+check "failed target cannot be taken down, nothing before: 5" 5 "$(up A; dn A)" "A" -- up "$A"
+
+active; FAIL_QUERY=1; UP_ERROR_ACTIVE="|A|"; FAIL_DOWN="|A|"
+check "query fails and the failed target's down fails: 5" 5 "$(up A; dn A)" "A" -- up "$A"
+
+active B; UP_ERROR_ACTIVE="|A|"
+check "failed target that came up is taken down: 3" 3 "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"
+
 active B; UP_NOT_ACTIVE="|A|"
 check "up returns 0 but target not active: restore" 3 \
   "$(dn B; up A; dn A; up B)" "B" -- up "$A" "$B"

@@ -21,10 +21,12 @@
 #                             brought up again. Exit 0 UUID active and every
 #                             OTHER down, 1 failed with no OTHER active before,
 #                             3 failed and every OTHER active again, 4 failed
-#                             and some OTHER not active. Codes come from the
-#                             active connections nmcli reports, never from the
-#                             exit code of a deactivation. TERM, INT or HUP in
-#                             the middle start the same restore in its own
+#                             and some OTHER not active, 5 failed and UUID
+#                             still active (OTHERs then stay down). In 1, 3
+#                             and 4 UUID is inactive. Codes come from the
+#                             active connections nmcli reports; exit codes
+#                             decide only when that query fails. TERM, INT
+#                             or HUP in the middle start the same restore in its own
 #                             process group, so it outlives the KILL that
 #                             follows its supervisor's TERM
 #   down UUID...              bring every UUID down; exit 0 when none is active
@@ -189,17 +191,24 @@ open_scratch() {
 
 # Takes TARGET down (unless it was never brought up) and brings back every
 # PREV that is not active, then exits with the verified result: 1 no PREV,
-# 3 every PREV active, 4 not.
+# 3 every PREV active, 4 not, 5 TARGET still active. A TARGET that stays up
+# keeps the PREVs down, so two gateways are never brought up together. When
+# a query fails, the exit codes decide.
 restore() {
-  [ -n "$untouched" ] || nm_down "$target"
-  [ -n "$prev" ] || exit 1
+  tdown=0
+  [ -n "$untouched" ] || nm_down "$target" || tdown=1
   todo=$prev
   if query_active; then
+    is_active "$target" && exit 5
     todo=''
     for x in $prev; do is_active "$x" || todo="$todo $x"; done
+  else
+    [ "$tdown" -eq 0 ] || exit 5
   fi
+  [ -n "$prev" ] || exit 1
   for x in $todo; do nm_up "$x"; done
   query_active || exit 4
+  is_active "$target" && exit 5
   for x in $prev; do is_active "$x" || exit 4; done
   exit 3
 }

@@ -20,7 +20,7 @@ Budget 15 KB.
 
 ## Done
 
-- **2026-12-04.** Codex review of the branch, round 2a: exclusive switch verifies every previous tunnel is down before the target goes up (decision "Exclusive switch checks the previous tunnels are down first").
+- **2026-12-04.** Codex review of the branch, round 2a: exclusive switch verifies every previous tunnel is down before the target goes up (decision "Exclusive switch checks the previous tunnels are down first"); the restore checks the failed tunnel is down, exit 5 and a toast when it is not (decision "Exit 5: the failed tunnel is still active").
 - **2026-12-04.** On the branch: helper and panel address profiles by UUID, IPC refuses unknown and shared names, restore set and exit codes come from the active connections nmcli reports, TERM/INT/HUP mid-switch restores in a process group the outer KILL does not reach. Helper test 23 cases (fake nmcli with state).
 - **2026-12-03.** Live check of the fix with a profile that cannot activate: failed switch back on the previous tunnel, plain failure left disconnected, toasts correct. Codex review (Sol, medium): the toast for a partial restore of several tunnels no longer claims a full disconnection.
 
