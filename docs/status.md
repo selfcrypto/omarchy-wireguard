@@ -15,11 +15,12 @@ Budget 15 KB.
 
 ## Pending
 
-- Branch `fix/uuid-and-interrupted-switch`: live check in the shell (two profiles with one name, a failed switch, IPC `up` with a shared name), then version, tag and retarget #15658 (decision "Profiles by UUID, restore from state and through signals").
+- Branch `fix/uuid-and-interrupted-switch`: findings 6 (exit-IP lookup attributed to the wrong tunnel) and 8 (IPC JSON clipping) of the Codex review are open. Then the live check in the shell (two profiles with one name, a failed switch, IPC `up` with a shared name, a second action while a restore runs), version, tag and retarget #15658 (decision "Profiles by UUID, restore from state and through signals").
 - Approval of `[Verify]` #15658, then `omarchy plugin update io.github.selfcrypto.wireguard`. Push nothing without asking.
 
 ## Done
 
+- **2026-12-04.** Codex review of the branch, round 2b: an interrupted step dies with its whole process group, also under dash, and BusyBox ash is refused with exit 70 (decision "An interrupted step dies with its whole group; bash or dash only"); one `flock` for `up`, `down` and the restore, which keeps it after the outer KILL, exit 75 and its toast when it is taken, deadline toast for a KILLed `timeout` (decision "One lock for every command that changes connections"); one scratch file next to the lock, removed by the restore (decision "One scratch file next to the lock"). Helper test 42 cases, passing under bash and dash.
 - **2026-12-04.** Codex review of the branch, round 2a: exclusive switch verifies every previous tunnel is down before the target goes up (decision "Exclusive switch checks the previous tunnels are down first"); the restore checks the failed tunnel is down, exit 5 and a toast when it is not (decision "Exit 5: the failed tunnel is still active"); a failed discovery exits 1 and the panel keeps its last tunnels as "Status unavailable" (decision "Failed discovery keeps the last snapshot"); interface names are JSON-escaped (decision "Interface names are JSON-escaped"). Helper test 35 cases.
 - **2026-12-04.** On the branch: helper and panel address profiles by UUID, IPC refuses unknown and shared names, restore set and exit codes come from the active connections nmcli reports, TERM/INT/HUP mid-switch restores in a process group the outer KILL does not reach. Helper test 23 cases (fake nmcli with state).
 - **2026-12-03.** Live check of the fix with a profile that cannot activate: failed switch back on the previous tunnel, plain failure left disconnected, toasts correct. Codex review (Sol, medium): the toast for a partial restore of several tunnels no longer claims a full disconnection.

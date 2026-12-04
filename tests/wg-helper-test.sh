@@ -5,7 +5,8 @@
 # argument in <>) and answers `connection show --active` and the discovery
 # query. The real nmcli is never called, so nothing touches this machine's
 # network. XDG_RUNTIME_DIR points into the test's own directory, so the
-# helper's lock is the test's and never the panel's.
+# helper's lock is the test's and never the panel's. TMPDIR too, so no
+# file of the helper can hide among others.
 #
 # Profiles are letters; profile X has the UUID xxxxxxxx-0000-4000-8000-00000000000x.
 # Knobs, each a list like "|A|B|":
@@ -73,7 +74,9 @@ PATH="$tmp/bin:$PATH"
 export PATH
 mkdir -m 700 "$tmp/run"
 XDG_RUNTIME_DIR="$tmp/run"
-export XDG_RUNTIME_DIR
+mkdir "$tmp/t"
+TMPDIR="$tmp/t"
+export XDG_RUNTIME_DIR TMPDIR
 lockf="$XDG_RUNTIME_DIR/omarchy-wireguard.lock"
 NMCLI_LOG="$tmp/log"
 NMCLI_STATE="$tmp/state"
@@ -307,6 +310,12 @@ sh "$helper" up "$A" >/dev/null 2>&1; rc2=$?
 [ "$rc" -eq 137 ] || rc2=$((rc + 1000))
 wait_state B
 verdict "outer KILL during the restore: restore finishes, new up refused with 75" 75 "$rc2" "$(dn B; up A; dn A; up B)" "B"
+
+# The helper killed by the outer KILL never ran its EXIT trap. Its scratch
+# file is the restore's too, and the restore removed it.
+left=$(ls -A "$TMPDIR" "$XDG_RUNTIME_DIR" | grep -v -e '^omarchy-wireguard\.lock$' -e ':$' -e '^$')
+if [ -z "$left" ]; then echo "ok   - outer KILL during the restore: no scratch file left"; pass=$((pass + 1))
+else echo "FAIL - outer KILL during the restore: left behind: $left"; failed=$((failed + 1)); fi
 
 # Another process holds the lock: `up` and `down` exit 75 at once and touch
 # nothing; `list` does not take the lock.

@@ -100,23 +100,23 @@ WireGuard tunnels managed by NetworkManager: a bar icon (green while a
 - component KeyCap L500: A key as printed on the keyboard, for the keys the panel answers to.
 - component TrafficGraph L522: a line, both on one scale so their sizes compare.
 
-## tests/wg-helper-test.sh (365 lines)
+## tests/wg-helper-test.sh (374 lines)
 Tests for `wg-helper.sh up`, `down`, `list` and the restore after a signal.
-- fn has L51
-- fn drop L52
-- fn id L88
-- fn up L90
-- fn dn L91
-- fn state L93: The state file as a sorted line of letters.
-- fn knobs L98
-- fn reset_knobs L104
-- fn active L110: Sets the active profiles, e.g. `active B C`.
-- fn verdict L115
-- fn check L135: Knobs and the starting state are set before the call.
-- fn list_check L236: list_check NAME WANT_EXIT WANT_OUTPUT: `wg-helper.sh list` against LIST_OUT.
-- fn wait_state L287: wait_state STATE: up to 12 s for the restore to settle.
+- fn has L52
+- fn drop L53
+- fn id L91
+- fn up L93
+- fn dn L94
+- fn state L96: The state file as a sorted line of letters.
+- fn knobs L101
+- fn reset_knobs L107
+- fn active L113: Sets the active profiles, e.g. `active B C`.
+- fn verdict L118
+- fn check L138: Knobs and the starting state are set before the call.
+- fn list_check L239: list_check NAME WANT_EXIT WANT_OUTPUT: `wg-helper.sh list` against LIST_OUT.
+- fn wait_state L290: wait_state STATE: up to 12 s for the restore to settle.
 
-## wg-helper.sh (402 lines)
+## wg-helper.sh (414 lines)
 Helper for the WireGuard bar widget (Panel.qml). Every external command the
 - fn clip L84
 - fn json_str L85
@@ -135,13 +135,14 @@ Helper for the WireGuard bar widget (Panel.qml). Every external command the
 - fn nm_down L212
 - fn query_active L216: fails, so a caller can tell "not active" from "unknown".
 - fn is_active L220
-- fn take_lock L224: process holds it. Children inherit fd 9 and with it the lock.
-- fn open_scratch L242
-- fn restore L252: a query fails, the exit codes decide.
-- fn gone L275: longer wait would eat the 3 s before the outer KILL.
-- fn interrupted L290: before its `timeout` made its own group.
-- fn cmd_up L303
-- fn cmd_restore L344: `up` it restores for, held already (flock on the same open file succeeds).
-- fn cmd_down L359: returned; when that cannot be checked, 1 if any deactivation failed.
-- fn cmd_notify L372
-- fn cmd_notify_connect L377
+- fn lock_dir L224: private one in the cache directory when that is unset or not the user's.
+- fn take_lock L237: process holds it. Children inherit fd 9 and with it the lock.
+- fn open_scratch L253: it ends, so a helper killed by the outer KILL leaves nothing behind.
+- fn restore L263: a query fails, the exit codes decide.
+- fn gone L286: longer wait would eat the 3 s before the outer KILL.
+- fn interrupted L301: before its `timeout` made its own group.
+- fn cmd_up L314
+- fn cmd_restore L355: `up` it restores for, held already (flock on the same open file succeeds).
+- fn cmd_down L371: returned; when that cannot be checked, 1 if any deactivation failed.
+- fn cmd_notify L384
+- fn cmd_notify_connect L389

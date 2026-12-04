@@ -219,9 +219,9 @@ query_active() {
 }
 is_active() { printf '%s\n' "$act" | grep -qixF "$1"; }
 
-# Opens the lock file on fd 9 and takes the lock, or exits 75 when another
-# process holds it. Children inherit fd 9 and with it the lock.
-take_lock() {
+# The directory of the lock and the scratch file: $XDG_RUNTIME_DIR, or a
+# private one in the cache directory when that is unset or not the user's.
+lock_dir() {
   if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] && [ -O "$XDG_RUNTIME_DIR" ]; then
     lockdir=$XDG_RUNTIME_DIR
   else
@@ -230,6 +230,12 @@ take_lock() {
     [ -d "$lockdir" ] || timeout -k 3 2 mkdir -p -m 700 "$lockdir" 2>/dev/null || exit 70
     [ -O "$lockdir" ] || exit 70
   fi
+}
+
+# Opens the lock file on fd 9 and takes the lock, or exits 75 when another
+# process holds it. Children inherit fd 9 and with it the lock.
+take_lock() {
+  lock_dir
   { command exec 9>>"$lockdir/omarchy-wireguard.lock"; } 2>/dev/null || exit 70
   run 2 flock -E 75 -n 9 2>/dev/null
   case $? in
@@ -239,9 +245,14 @@ take_lock() {
   esac
 }
 
+# The query output goes through a file because the query runs in the
+# background (see `run`); a command substitution would hold a signal's trap
+# until it ends. One fixed file next to the lock, written only by the lock
+# holder: the restore after an interruption reuses it and removes it when
+# it ends, so a helper killed by the outer KILL leaves nothing behind.
 open_scratch() {
-  scratch=$(mktemp "${TMPDIR:-/tmp}/wg-helper.XXXXXX") || exit 1
-  trap 'rm -f "$scratch"' EXIT
+  scratch="$lockdir/omarchy-wireguard.active"
+  trap 'timeout -k 3 2 rm -f "$scratch"' EXIT
 }
 
 # Takes TARGET down (unless it was never brought up) and brings back every
@@ -347,6 +358,7 @@ cmd_restore() {
   prev=$*
   if [ "${WG_HELPER_LOCKED:-}" = 1 ]; then
     run 2 flock -n 9 2>/dev/null || exit 70
+    lock_dir
   else
     take_lock
   fi
