@@ -107,7 +107,8 @@ last snapshot has a tunnel up.
 ## Requirements and dependencies
 
 - NetworkManager with WireGuard profiles (`nmcli`); `curl` for the exit-IP
-  check; `sh` and `timeout` (coreutils). All ship with Omarchy.
+  check; `sh` (bash or dash, not BusyBox ash), `timeout` (coreutils) and
+  `flock` (util-linux). All ship with Omarchy.
 - Runs entirely as the user: NetworkManager's default policy lets the active
   local session bring its connections up and down, so no polkit prompt.
 - One external request: the exit IP comes from `https://1.1.1.1/cdn-cgi/trace`
@@ -123,7 +124,8 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
 - Deadlines: each operation has a wall-clock limit that covers its whole
   process group (`timeout` runs the helper as a group leader and signals the
   group, then kills it). Discovery 10 s, byte counters 5 s, exit IP 10 s, a
-  switch 85 s plus 40 s per extra tunnel, a disconnect 25 s, toasts 15 s.
+  switch 95 s plus 40 s per extra tunnel, a disconnect 20 s plus 15 s per
+  tunnel, toasts 15 s.
   Inside the helper every `nmcli` call has its own `timeout`, so a switch
   ends by itself before its deadline.
 - A switch brings the new tunnel up only once NetworkManager reports every
@@ -133,9 +135,13 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
   were active before it, read from NetworkManager's active connections, and
   checks the result. If the new tunnel stays active, the previous ones stay
   down and the toast says so.
-  If the switch is interrupted (deadline, TERM, INT or HUP), the helper runs
-  the same restore in a process group of its own, so the final KILL does not
-  stop it.
+  If the switch is interrupted (deadline, TERM, INT or HUP), the helper kills
+  the step in flight with its whole process group and runs the same restore
+  in a process group of its own, so the final KILL does not stop it.
+- One lock (`flock`, in `$XDG_RUNTIME_DIR`) for every command that brings a
+  tunnel up or down. The restore after an interruption keeps it until it
+  ends. A switch or disconnect that finds it taken changes nothing and its
+  toast says another tunnel change is still running.
 - Fixed argv: profiles travel as UUIDs in arguments, never inside a script,
   and only UUIDs returned by the last discovery are passed on. Names are
   only shown, because NetworkManager lets two profiles share one.

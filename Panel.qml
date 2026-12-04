@@ -229,20 +229,27 @@ Panel {
   // Detached (Util.execArgv: argv only, no shell re-tokenising) so a slow exit-IP
   // lookup never holds the panel and back-to-back actions never lose a toast;
   // still under its own `timeout`, so the lookup cannot outlive its deadline.
-  // `code` is the helper's exit code, -1 when it did not exit normally. A
-  // failed switch exits 1 when no other tunnel was active, 3 when the
-  // tunnels it took down are back up, 4 when one of them is not, and 5 when
-  // the failed tunnel is still active (the others then stay down). 124 and
-  // 137 are the deadline: the helper then restores in a process of its own.
+  // `code` is the helper's exit code, or 128 plus the signal when its
+  // `timeout` was killed (the final KILL at the deadline arrives as a crash
+  // exit with code 9, so 137). A failed switch exits 1 when no other tunnel
+  // was active, 3 when the tunnels it took down are back up, 4 when one of
+  // them is not, and 5 when the failed tunnel is still active (the others
+  // then stay down). 124 and 128 or more mean the helper was stopped:
+  // it then restores in a process of its own. 75: another change still held
+  // the lock (a restore after a deadline, or another panel), so nothing ran.
   function notifyOutcome(action, ok, code) {
     if (!notifications || !action) return
+    var held = ", another tunnel change is still running"
     if (action.kind === "connect") {
       if (!ok) {
         var name = label(action.name)
         var others = action.otherNames || []
         var body = name + " failed to come up"
-        if ((code === 124 || code === 137) && others.length) body = name + " timed out, restoring " + labels(others)
-        else if (code === 124 || code === 137) body = name + " timed out, taking it down"
+        var stopped = code === 124 || code >= 128
+        var how = code === 124 || code === 137 ? " timed out" : " was interrupted"
+        if (code === 75) body = name + " not connected" + held
+        else if (stopped && others.length) body = name + how + ", restoring " + labels(others)
+        else if (stopped) body = name + how + ", taking it down"
         else if (code === 1 && action.exclusive) body = name + " failed to come up, left disconnected"
         else if (code === 3 && others.length) body = "Switch to " + name + " failed, back on " + labels(others)
         else if (code === 4 && others.length === 1) body = "Switch to " + name + " failed, " + labels(others) + " not confirmed back"
@@ -259,7 +266,7 @@ Panel {
     var names = labels(action.names)
     Util.execArgv(supervised(5, ok
       ? ["notify", "normal", "Disconnected from " + names]
-      : ["notify", "critical", "Could not bring down " + names]))
+      : ["notify", "critical", code === 75 ? names + " not brought down" + held : "Could not bring down " + names]))
   }
 
   // UUIDs travel as arguments, never inside a script, and only UUIDs that
@@ -269,24 +276,26 @@ Panel {
     if (!t || t.active) return
     var others = []
     if (exclusive) for (var i = 0; i < activeUuids.length; i++) if (activeUuids[i] !== t.uuid) others.push(activeUuids[i])
-    // The helper's own worst case is 80 s plus 40 s per other (each nmcli
-    // step under its own timeout, see wg-helper.sh), so this deadline only
-    // fires when something outside nmcli hangs. If it does, the helper's
-    // trap restores the others in a process the final KILL does not reach.
-    runAction(supervised(85 + 40 * others.length, ["up", t.uuid].concat(others)),
+    // The helper's own worst case is 90 s plus 40 s per other (each nmcli
+    // step and the lock under their own timeout, see wg-helper.sh), so
+    // this deadline only fires when something outside nmcli hangs. If it
+    // does, the helper's trap restores the others in a process the final
+    // KILL does not reach, and that process keeps the lock until it ends.
+    runAction(supervised(95 + 40 * others.length, ["up", t.uuid].concat(others)),
       { kind: "connect", uuid: t.uuid, name: t.name, switched: others.length > 0, exclusive: exclusive, otherNames: others.map(nameOf) })
   }
 
-  // A deactivation (15 s) per tunnel and one state check (8 s).
+  // The lock (10 s), a deactivation (15 s) per tunnel and one state check
+  // (8 s): 18 + 15 N in the helper.
   function disconnectFrom(uuid) {
     var t = tunnelByUuid(uuid)
     if (!t || !t.active) return
-    runAction(supervised(25, ["down", t.uuid]), { kind: "disconnect", names: [t.name] })
+    runAction(supervised(35, ["down", t.uuid]), { kind: "disconnect", names: [t.name] })
   }
 
   function disconnectAll() {
     if (!connected) return
-    runAction(supervised(10 + 15 * activeUuids.length, ["down"].concat(activeUuids)),
+    runAction(supervised(20 + 15 * activeUuids.length, ["down"].concat(activeUuids)),
       { kind: "disconnect", names: activeNames.slice() })
   }
 
@@ -407,7 +416,7 @@ Panel {
       var action = root.pendingAction
       root.pendingAction = null
       root.refresh()
-      root.notifyOutcome(action, exitCode === 0 && exitStatus === 0, exitStatus === 0 ? exitCode : -1)
+      root.notifyOutcome(action, exitCode === 0 && exitStatus === 0, exitStatus === 0 ? exitCode : 128 + exitCode)
     }
   }
 

@@ -4,7 +4,8 @@
 # file (one UUID per line), logs every `connection up|down` argv (each
 # argument in <>) and answers `connection show --active` and the discovery
 # query. The real nmcli is never called, so nothing touches this machine's
-# network.
+# network. XDG_RUNTIME_DIR points into the test's own directory, so the
+# helper's lock is the test's and never the panel's.
 #
 # Profiles are letters; profile X has the UUID xxxxxxxx-0000-4000-8000-00000000000x.
 # Knobs, each a list like "|A|B|":
@@ -70,6 +71,10 @@ EOF
 chmod +x "$tmp/bin/nmcli"
 PATH="$tmp/bin:$PATH"
 export PATH
+mkdir -m 700 "$tmp/run"
+XDG_RUNTIME_DIR="$tmp/run"
+export XDG_RUNTIME_DIR
+lockf="$XDG_RUNTIME_DIR/omarchy-wireguard.lock"
 NMCLI_LOG="$tmp/log"
 NMCLI_STATE="$tmp/state"
 LIST_OUT=''
@@ -291,11 +296,40 @@ wait_state B
 verdict "deadline mid-switch: previous tunnel restored" 124 "$rc" "$(dn B; up A; dn A; up B)" "B"
 
 # The restore itself is slow, so the outer KILL (3 s after the TERM) lands
-# while it runs. The restore is in its own process group and finishes.
+# while it runs. The restore is in its own process group and finishes. It
+# holds the lock it inherited, so a new `up A` sent right after the KILL
+# (what the panel does once its process is gone) exits 75 and touches
+# nothing; without the lock it brought A up and the restore then B: AB.
 active B; SLOW_UP="|A|"; LAG_UP="|B|"; knobs; : > "$NMCLI_LOG"
 timeout -k 3 1 sh "$helper" up "$A" "$B" >/dev/null 2>&1; rc=$?
+reset_knobs; knobs
+sh "$helper" up "$A" >/dev/null 2>&1; rc2=$?
+[ "$rc" -eq 137 ] || rc2=$((rc + 1000))
 wait_state B
-verdict "outer KILL during the restore: restore still finishes" 137 "$rc" "$(dn B; up A; dn A; up B)" "B"
+verdict "outer KILL during the restore: restore finishes, new up refused with 75" 75 "$rc2" "$(dn B; up A; dn A; up B)" "B"
+
+# Another process holds the lock: `up` and `down` exit 75 at once and touch
+# nothing; `list` does not take the lock.
+flock "$lockf" sleep 2 &
+holder=$!
+i=0; while flock -n "$lockf" true && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+active B
+check "lock held elsewhere: up exits 75, nothing touched" 75 "" "B" -- up "$A" "$B"
+active B
+check "lock held elsewhere: down exits 75, nothing touched" 75 "" "B" -- down "$B"
+LIST_OUT="$B:wireguard:yes:1700000000:wg0:b"
+list_check "lock held elsewhere: list still answers" 0 \
+  "[{\"uuid\":\"$B\",\"name\":\"b\",\"active\":true,\"iface\":\"wg0\",\"host\":\"\",\"since\":1700000000}]"
+LIST_OUT=''
+wait "$holder"
+
+# No usable XDG_RUNTIME_DIR: the lock goes to a private directory in the
+# cache directory.
+mkdir "$tmp/home"
+active B; knobs; : > "$NMCLI_LOG"
+env -u XDG_RUNTIME_DIR -u XDG_CACHE_HOME HOME="$tmp/home" sh "$helper" down "$B" >/dev/null 2>&1; rc=$?
+[ -f "$tmp/home/.cache/omarchy-wireguard/omarchy-wireguard.lock" ] || rc=$((rc + 1000))
+verdict "no XDG_RUNTIME_DIR: lock under ~/.cache, down works" 0 "$rc" "$(dn B)" ""
 
 # TERM straight to the helper: it survives, waits for the restore and exits
 # with the verified code.

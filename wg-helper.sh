@@ -8,7 +8,19 @@
 # group, fixed argv (nothing is ever re-tokenised by a shell), and bounded
 # output: every value is validated and clipped on the producer side before the
 # widget sees it. Exit 65 means an argument was rejected, 70 that the helper
-# cannot run here (BusyBox ash).
+# cannot run here (BusyBox ash, no lock file or no flock), 75 that another
+# command that changes connections still holds the lock.
+#
+# `up`, `down` and `restore` change connections and hold one lock (flock on
+# omarchy-wireguard.lock in $XDG_RUNTIME_DIR, or in
+# ${XDG_CACHE_HOME:-~/.cache}/omarchy-wireguard when that is unset) for
+# their whole run. A command that finds it taken exits 75 at once without
+# touching anything: its arguments come from a snapshot taken before the
+# holder changed things, so waiting and then running would act on stale
+# state. The restore an interrupted `up` starts inherits the lock and holds
+# it until it ends, and so does every step still dying, so no new `up` or
+# `down` runs while the old one can still change a profile. `list`,
+# `stats`, `ip` and the toasts never take it.
 #
 # Commands
 #   list                      JSON array of WireGuard profiles known to
@@ -30,7 +42,8 @@
 #                             decide only when that query fails. TERM, INT
 #                             or HUP in the middle start the same restore in its own
 #                             process group, so it outlives the KILL that
-#                             follows its supervisor's TERM
+#                             follows its supervisor's TERM, and it holds
+#                             the lock until it ends
 #   down UUID...              bring every UUID down; exit 0 when none is active
 #   restore UUID [OTHER...]   internal: the restore of a failed or interrupted up
 #   notify URGENCY BODY       desktop toast
@@ -61,8 +74,11 @@ NM_DOWN_WAIT=10        # seconds nmcli waits for a deactivation
 NM_UP_WAIT=20          # seconds nmcli waits for an activation
 NM_QUERY_WAIT=5        # seconds for the active-connections query
 # Worst cases, each step bounded by `timeout -k 3`: a down 15 s, an up 25 s,
-# a query 8 s. `up` with N others: 80 + 40 N s (Panel.qml's deadline is
-# 85 + 40 N). The restore after a signal: 35 + 25 N s.
+# a query 8 s, the lock 10 s (creating its directory 5 s, taking it 5 s).
+# `up` with N others: 90 + 40 N s (Panel.qml's deadline is 95 + 40 N).
+# `down` of N: 18 + 15 N s (Panel.qml: 20 + 15 N). The restore after a
+# signal, which only checks the lock it inherits (5 s): 36 + 25 N s, run
+# under 40 + 25 N.
 GLYPH="󰖂"
 
 clip() { printf '%s' "$1" | tr -d '\000-\037\177' | head -c "$2"; }
@@ -203,6 +219,26 @@ query_active() {
 }
 is_active() { printf '%s\n' "$act" | grep -qixF "$1"; }
 
+# Opens the lock file on fd 9 and takes the lock, or exits 75 when another
+# process holds it. Children inherit fd 9 and with it the lock.
+take_lock() {
+  if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] && [ -O "$XDG_RUNTIME_DIR" ]; then
+    lockdir=$XDG_RUNTIME_DIR
+  else
+    [ -n "${HOME:-}" ] || exit 70
+    lockdir="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-wireguard"
+    [ -d "$lockdir" ] || timeout -k 3 2 mkdir -p -m 700 "$lockdir" 2>/dev/null || exit 70
+    [ -O "$lockdir" ] || exit 70
+  fi
+  { command exec 9>>"$lockdir/omarchy-wireguard.lock"; } 2>/dev/null || exit 70
+  run 2 flock -E 75 -n 9 2>/dev/null
+  case $? in
+    0) ;;
+    75|124|137) exit 75 ;;
+    *) exit 70 ;;
+  esac
+}
+
 open_scratch() {
   scratch=$(mktemp "${TMPDIR:-/tmp}/wg-helper.XXXXXX") || exit 1
   trap 'rm -f "$scratch"' EXIT
@@ -259,7 +295,7 @@ interrupted() {
     gone "$step"
   fi
   set -- $prev
-  timeout -k 3 $((35 + 25 * $#)) sh "$0" restore "$target" "$@" &
+  WG_HELPER_LOCKED=1 timeout -k 3 $((40 + 25 * $#)) sh "$0" restore "$target" "$@" &
   wait "$!"
   exit "$?"
 }
@@ -267,6 +303,7 @@ interrupted() {
 cmd_up() {
   check_uuids "$@"
   target=$1; shift
+  take_lock
   open_scratch
   # The OTHERs that are really active now; all of them when that is unknown.
   prev=$*
@@ -302,10 +339,17 @@ cmd_up() {
   restore
 }
 
+# Started by `interrupted` with WG_HELPER_LOCKED=1: fd 9 is the lock of the
+# `up` it restores for, held already (flock on the same open file succeeds).
 cmd_restore() {
   check_uuids "$@"
   target=$1; shift
   prev=$*
+  if [ "${WG_HELPER_LOCKED:-}" = 1 ]; then
+    run 2 flock -n 9 2>/dev/null || exit 70
+  else
+    take_lock
+  fi
   open_scratch
   restore
 }
@@ -314,6 +358,7 @@ cmd_restore() {
 # returned; when that cannot be checked, 1 if any deactivation failed.
 cmd_down() {
   check_uuids "$@"
+  take_lock
   open_scratch
   rc=0
   for x in "$@"; do nm_down "$x" || rc=1; done
