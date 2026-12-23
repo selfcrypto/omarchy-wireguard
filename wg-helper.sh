@@ -49,6 +49,8 @@
 #                             previous ones then stay down). In 1, 3 and 4
 #                             UUID is gone. Exits 0 to 5 come only from a
 #                             query of the active connections that succeeded.
+#                             A query whose answer is too long to be read
+#                             whole counts as failed.
 #                             Exit 8: the query that decides failed, so
 #                             nothing is claimed; a previous tunnel is then
 #                             brought back only when UUID was never brought
@@ -87,6 +89,7 @@ MAX_NAME_BYTES=256     # a NetworkManager connection id
 MAX_HOST_BYTES=253     # a DNS name
 MAX_TEXT_BYTES=300     # a toast line
 MAX_LIST_BYTES=65536   # nmcli output consumed by `list`
+MAX_QUERY_BYTES=1048576 # the active-connections query; longer is a failed query
 MAX_PEERS_BYTES=8192   # nmcli output consumed per profile
 MAX_HTTP_BYTES=4096    # Cloudflare trace response
 NM_DOWN_WAIT=10        # seconds nmcli waits for a deactivation
@@ -142,6 +145,7 @@ cmd_list() {
   # escapes ":" and "\" inside it in terse mode; the fields before it never
   # contain a colon, so the name is everything after the fifth one. A failed
   # query exits 1 with nothing printed, so it never reads as "no profiles".
+  # A row cut at MAX_LIST_BYTES has no newline, so `read` drops it whole.
   out=$(nmcli -t -f UUID,TYPE,ACTIVE,TIMESTAMP,DEVICE,NAME connection show 2>/dev/null) || exit 1
   printf '%s\n' "$out" \
     | head -c "$MAX_LIST_BYTES" \
@@ -243,13 +247,19 @@ nm_down() { run $((NM_DOWN_WAIT + 2)) nmcli -w "$NM_DOWN_WAIT" connection down u
 # Reads the active connections into $act, one UUID:TYPE:STATE per line.
 # NetworkManager lists a connection there from "activating" to
 # "deactivating", so being listed does not mean being up. Fails when nmcli
-# fails, so a caller can tell "not active" from "unknown". $known is set
-# while the last query succeeded.
+# fails, when its answer cannot be read and when it is longer than
+# MAX_QUERY_BYTES (it lists every connection type, so MAX_PROFILES does not
+# bound it): a tunnel missing from a cut answer would read as gone. So a
+# caller can tell "not active" from "unknown". $known is set while the last
+# query succeeded. One byte past the limit is read to see the overflow, and
+# the "x" keeps the command substitution from dropping a newline there.
 known=''
 query_active() {
-  known=''
+  known='' act=''
   run "$NM_QUERY_WAIT" nmcli -t -f UUID,TYPE,STATE connection show --active >"$scratch" 2>/dev/null || return 1
-  act=$(head -c "$MAX_LIST_BYTES" "$scratch")
+  act=$(head -c $((MAX_QUERY_BYTES + 1)) "$scratch" 2>/dev/null && echo x) || { act=''; return 1; }
+  act=${act%x}
+  [ "$(bytes "$act")" -le "$MAX_QUERY_BYTES" ] || { act=''; return 1; }
   known=1
 }
 # A UUID is hex digits and dashes, so it is safe in the pattern. is_up: in

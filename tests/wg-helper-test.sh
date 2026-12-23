@@ -32,7 +32,13 @@
 # NON_WG_ACTIVE is added to the active query's answer as it is (another
 # connection type). SPAWN_LINGER=group makes `down` leave `sleep 300`
 # behind in its process group, SPAWN_LINGER=setsid in a session of its own;
-# its PID goes to $NMCLI_STATE.linger. LIST_OUT is the discovery output, PEERS_OUT every
+# its PID goes to $NMCLI_STATE.linger. QUERY_PAD=N puts rows of another
+# connection type before the tunnels in the active query's answer, so the
+# first tunnel starts right after byte N; with PAD_AFTER=K only in the queries
+# after the Kth. PAD_LEAD=A keeps profile A in front of those rows.
+# UP_BRINGS=UUID makes every successful `up` activate UUID as well, as when
+# NetworkManager brings a profile up by itself. DROP_SCRATCH=1 removes the
+# helper's scratch file during the query, so it cannot be read. LIST_OUT is the discovery output, PEERS_OUT every
 # profile's `wireguard.peers`.
 #
 #   sh tests/wg-helper-test.sh      exit 0 when every case passes, 1 otherwise
@@ -50,13 +56,25 @@ cat > "$tmp/bin/nmcli" <<'EOF'
 case "$*" in
   "-t -f UUID,TYPE,STATE connection show --active"|"-t -f UUID,TYPE connection show --active")
     [ -n "${FAIL_QUERY:-}" ] && exit 1
-    if [ -n "${FAIL_QUERY_AFTER:-}" ]; then
-      n=$(($(cat "$NMCLI_STATE.queries" 2>/dev/null || echo 0) + 1))
-      echo "$n" > "$NMCLI_STATE.queries"
-      [ "$n" -gt "$FAIL_QUERY_AFTER" ] && exit 1
-    fi
+    n=$(($(cat "$NMCLI_STATE.queries" 2>/dev/null || echo 0) + 1))
+    echo "$n" > "$NMCLI_STATE.queries"
+    [ -n "${FAIL_QUERY_AFTER:-}" ] && [ "$n" -gt "$FAIL_QUERY_AFTER" ] && exit 1
+    [ -z "${DROP_SCRATCH:-}" ] || rm -f "$XDG_RUNTIME_DIR/omarchy-wireguard.active"
     if [ "$3" = UUID,TYPE,STATE ]; then
-      sed 's/^\([^:]*\)$/\1:activated/; s/^\([^:]*\):/\1:wireguard:/' "$NMCLI_STATE"
+      rows() { sed 's/^\([^:]*\)$/\1:activated/; s/^\([^:]*\):/\1:wireguard:/' "$NMCLI_STATE"; }
+      if [ -n "${QUERY_PAD:-}" ] && [ "$n" -gt "${PAD_AFTER:-0}" ]; then
+        lead=${PAD_LEAD:-none}
+        rows | grep -i "^$lead"
+        # Whole rows of 62 bytes, the last one longer to end at byte N.
+        awk -v n="$((QUERY_PAD - $(rows | grep -i "^$lead" | wc -c)))" 'BEGIN {
+          for (i = 0; n >= 124; i++) { printf "%08x-0000-4000-8000-000000000000:802-3-ethernet:activated\n", i; n -= 62 }
+          for (n -= 62; n > 0; n--) x = x "x"
+          printf "%08x-0000-4000-8000-000000000000:802-3-ethernet%s:activated\n", i, x
+        }'
+        rows | grep -vi "^$lead"
+      else
+        rows
+      fi
       [ -z "${NON_WG_ACTIVE:-}" ] || printf '%s:activated\n' "$NON_WG_ACTIVE"
     else
       sed 's/:.*//; s/$/:wireguard/' "$NMCLI_STATE"
@@ -85,6 +103,7 @@ case "$4" in
     has "${UP_NOT_ACTIVE:-}" && exit 0
     has "${UP_ACTIVATING:-}" && { mark :activating; exit 0; }
     mark ''
+    [ -z "${UP_BRINGS:-}" ] || printf '%s\n' "$UP_BRINGS" >> "$NMCLI_STATE"
     has "${UP_ERROR_ACTIVE:-}" && exit 4
     exit 0 ;;
   down)
@@ -138,6 +157,9 @@ knobs() {
   UP_ERROR_ACTIVE=${UP_ERROR_ACTIVE:-} STUBBORN_UP=${STUBBORN_UP:-}
   FAIL_QUERY_AFTER=${FAIL_QUERY_AFTER:-} NON_WG_ACTIVE=${NON_WG_ACTIVE:-} SPAWN_LINGER=${SPAWN_LINGER:-}
   UP_ACTIVATING=${UP_ACTIVATING:-} DOWN_NOOP=${DOWN_NOOP:-} DOWN_STUCK=${DOWN_STUCK:-} SLOW_DOWN=${SLOW_DOWN:-}
+  QUERY_PAD=${QUERY_PAD:-} PAD_AFTER=${PAD_AFTER:-} PAD_LEAD=${PAD_LEAD:-}
+  UP_BRINGS=${UP_BRINGS:-} DROP_SCRATCH=${DROP_SCRATCH:-}
+  export QUERY_PAD PAD_AFTER PAD_LEAD UP_BRINGS DROP_SCRATCH
   export FAIL_UP UP_NOT_ACTIVE SLOW_UP LAG_UP FAIL_DOWN DOWN_GONE FAIL_QUERY UP_ERROR_ACTIVE STUBBORN_UP
   export FAIL_QUERY_AFTER NON_WG_ACTIVE SPAWN_LINGER UP_ACTIVATING DOWN_NOOP DOWN_STUCK SLOW_DOWN
   rm -f "$NMCLI_STATE.queries"
@@ -146,6 +168,7 @@ reset_knobs() {
   FAIL_UP='' UP_NOT_ACTIVE='' SLOW_UP='' LAG_UP='' FAIL_DOWN='' DOWN_GONE='' FAIL_QUERY=''
   UP_ERROR_ACTIVE='' STUBBORN_UP='' FAIL_QUERY_AFTER='' NON_WG_ACTIVE='' SPAWN_LINGER=''
   UP_ACTIVATING='' DOWN_NOOP='' DOWN_STUCK='' SLOW_DOWN=''
+  QUERY_PAD='' PAD_AFTER='' PAD_LEAD='' UP_BRINGS='' DROP_SCRATCH=''
 }
 
 # Sets the active profiles, e.g. `active B C`; `C~` lists C as deactivating.
@@ -360,6 +383,57 @@ check "A only activating after its up: not a success, restored, 3" 3 \
 active B C~; FAIL_UP="|A|"; want_out="+$B"
 check "deactivating C is taken down but not restored" 3 \
   "$(dn B; dn C; up A; dn A; up B)" "B" -- up --exclusive --max-others 2 "$A"
+
+# An answer longer than the helper reads is a failed query, never a shorter
+# list (Codex review of 1.3.4): a tunnel past the limit would read as gone.
+# The limit comes from the helper under test (MAX_LIST_BYTES before
+# MAX_QUERY_BYTES existed), so every cut lands on the same byte of the row.
+# B's row is 57 bytes: 36 of UUID, ":wireguard:activated" and the newline.
+cap=$(sed -n 's/^MAX_QUERY_BYTES=\([0-9]*\).*/\1/p' "$helper")
+[ -n "$cap" ] || cap=$(sed -n 's/^MAX_LIST_BYTES=\([0-9]*\).*/\1/p' "$helper")
+
+active B; QUERY_PAD=$cap; PAD_LEAD=$A; want_out=""
+check "first query too long, B past the limit: nothing changed, 6" 6 "" "B" \
+  -- up --exclusive --max-others 1 "$A"
+
+active B; QUERY_PAD=$((cap - 50)); PAD_LEAD=$A; want_out=""
+check "first query cut inside B's state: nothing changed, 6" 6 "" "B" \
+  -- up --exclusive --max-others 1 "$A"
+
+# The first byte past the limit is the newline of C's row, which a command
+# substitution drops: what is left is exactly the limit, with B still behind.
+active C B; QUERY_PAD=$((cap - 56)); want_out=""
+check "first query one newline too long at the limit: nothing changed, 6" 6 "" "BC" \
+  -- up --exclusive --max-others 2 "$A"
+
+active B; QUERY_PAD=$cap; PAD_AFTER=1; DOWN_NOOP="|B|"; want_out="-$B"
+check "check after the downs too long, B still up: A never up, 8" 8 "$(dn B; up B)" "B" \
+  -- up --exclusive --max-others 1 "$A"
+
+active B; QUERY_PAD=$((cap - 20)); PAD_AFTER=2; PAD_LEAD=$A; UP_BRINGS=$B; want_out="-$B"
+check "final query cut inside B's UUID, B back up: 8, not 0" 8 "$(dn B; up A)" "AB" \
+  -- up --exclusive --max-others 1 "$A"
+
+active B; QUERY_PAD=$((cap - 20)); PAD_AFTER=2; UP_ERROR_ACTIVE="|A|"; DOWN_NOOP="|A|"; want_out="-$B"
+check "restore: query cut inside A's UUID, A still up: B left down, 8" 8 "$(dn B; up A; dn A)" "A" \
+  -- up --exclusive --max-others 1 "$A"
+
+active B; QUERY_PAD=$((cap - 20)); PAD_AFTER=3; PAD_LEAD=$B; FAIL_UP="|A|"; UP_BRINGS=$A; want_out="-$B"
+check "restore: final query cut inside A's UUID, A back up: 8, not 3" 8 "$(dn B; up A; dn A; up B)" "AB" \
+  -- up --exclusive --max-others 1 "$A"
+
+active B; QUERY_PAD=$cap; DOWN_NOOP="|B|"
+check "down: query too long, B still up past the limit: 8, not 0" 8 "$(dn B)" "B" -- down "$B"
+
+active B; QUERY_PAD=$((cap - 20)); DOWN_NOOP="|B|"
+check "down: query cut inside B's UUID, B still up: 8, not 0" 8 "$(dn B)" "B" -- down "$B"
+
+active B; DROP_SCRATCH=1; DOWN_NOOP="|B|"
+check "down: the query's answer cannot be read, B still up: 8, not 0" 8 "$(dn B)" "B" -- down "$B"
+
+active B; QUERY_PAD=$((cap - 57)); want_out="-$B"
+check "queries exactly as long as the limit are complete: switch ok" 0 "$(dn B; up A)" "A" \
+  -- up --exclusive --max-others 1 "$A"
 
 # list_check NAME WANT_EXIT WANT_OUTPUT: `wg-helper.sh list` against LIST_OUT.
 list_check() {
