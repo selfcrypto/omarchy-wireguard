@@ -8,15 +8,15 @@ Budget 15 KB.
 | Thing | State |
 |---|---|
 | Released | 1.3.0 (`a7e1b5e`), verified on the marketplace (#12623, approved 2026-10-26) |
-| In review | 1.3.3 (tag `v1.3.3`), `[Verify]` #15658 open since 2026-11-22, retargeted on 2026-12-04 after the reviewer's second round on 1.3.2 (an interrupted switch, connection changes by display name) |
-| `main` on GitHub | 1.3.3, tag `v1.3.3` |
-| Branch `fix/verify-final-state` | 1.3.4, local only: the reviewer's round on 1.3.3 (exit 0 with a failed final query, a deactivating tunnel counted as restored) and the Codex review of the branch (a cut query answer trusted as complete). Not pushed, not tagged, `[Verify]` #15658 still names 1.3.3 |
+| In review | 1.3.4 (tag `v1.3.4`), `[Verify]` #15658 reopened on 2026-12-23 and retargeted (it was closed on 2026-12-12 after seven days without an answer to the round on 1.3.3). Push nothing until it is approved |
+| `main` on GitHub | 1.3.4, tag `v1.3.4` |
+| Branch `fix/verify-final-state` | Merged into `main` as 1.3.4: the reviewer's round on 1.3.3 (exit 0 with a failed final query, a deactivating tunnel counted as restored) and the Codex review of the branch (a cut query answer trusted as complete) |
 | Checked live | Helper level with real NetworkManager on 2026-12-04: `list`, plain `up`, `up --exclusive` both ways, a failed switch with a throwaway `ifname lo` profile (exit 3, previous tunnel back), exit 7 with more tunnels than expected, `down`, exit 1 with nothing before. Not checked in the shell: the screen was locked during the release |
 | Installed copy | 1.3.0 plus the 1.3.1 working files (`AccentSwitch.qml`, `Panel.qml`) copied in; `omarchy plugin update` after approval |
 
 ## Pending
 
-- 1.3.4: Kike's go-ahead to merge `fix/verify-final-state`, push, tag `v1.3.4` and move `[Verify]` #15658 to its SHA (`docs/runbooks/release.md`). The Codex Sol medium review of the branch is done (2026-12-23, one Medium finding, fixed).
+- 1.3.4 not checked live: the helper ran against the fake `nmcli` of the suite (80 cases) and a read-only `list` with real NetworkManager on 2026-12-23.
 - Live check of 1.3.4 at helper level with real NetworkManager: STATE values in `connection show --active` during a switch (checked read-only on 2026-12-04, nmcli 1.58.1, `activated` for up connections).
 - Live check in the shell for 1.3.3 (`docs/runbooks/testing.md`): two profiles with one name, a failed switch, IPC `up` with a shared name, a second action while a restore runs, a switch with the panel open.
 - Approval of `[Verify]` #15658, then `omarchy plugin update io.github.selfcrypto.wireguard`. Push nothing without asking.
