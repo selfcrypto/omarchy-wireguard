@@ -18,7 +18,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | The panel layout, key caps, footer | `Panel.qml` (`KeyCap`, the `column` under `KeyboardPanel`) | `preview.png` |
 | A panel key | `Panel.qml` (`keyCatcher` `onTextKey`) | README "Usage", footer |
 | An IPC call | `Panel.qml` (`IpcHandler`; `ipcOn`, `ipcOff`, `ipcUp`, `ipcDown`; `list` in `tunnelsJson`, `listReply`) | README "IPC", `tests/panel-logic-test.js` |
-| Limits on names, hosts, replies | `Panel.qml` (`max*` properties), `wg-helper.sh` | worst case in the `maxListChars` comment and its test |
+| Limits on names, hosts, replies, query answers | `Panel.qml` (`max*` properties), `wg-helper.sh` (`MAX_*`) | worst case in the `maxListChars` comment and its test |
 | Marketplace text or version | `manifest.json` | `docs/runbooks/release.md` |
 
 ## Files
@@ -28,7 +28,7 @@ grep it). This file says what each file is for and where to go for a kind of cha
 | `Panel.qml` | The widget: state from NetworkManager, panel, traffic graph, exit IP, toasts, IPC |
 | `AccentSwitch.qml` | On/off switch of the hero: stock size, accent track when on |
 | `wg-helper.sh` | One supervised process per operation; validates and clips everything it prints |
-| `tests/wg-helper-test.sh` | `wg-helper.sh up`, `down`, `list` against a fake `nmcli` with state (activated, activating, deactivating): exit codes, result line, nmcli calls, final active set, signals mid-switch, the lock, children left by a step; passes under bash and dash |
+| `tests/wg-helper-test.sh` | `wg-helper.sh up`, `down`, `list` against a fake `nmcli` with state (activated, activating, deactivating): exit codes, result line, nmcli calls, final active set, query answers past the read limit, signals mid-switch, the lock, children left by a step; passes under bash and dash |
 | `tests/panel-logic-test.js` | Real `Panel.qml` functions and bindings under node with Quickshell `Process` stubs: exit IP and traffic samples per connection, IPC `list` size and replies, `up` argv and deadline, toasts from the result line; fails when a named function is missing |
 | `manifest.json` | Plugin id, version, settings schema, marketplace descriptions |
 | `preview.png` | Marketplace image, 1920×960, from a screenshot of the panel with sample data |

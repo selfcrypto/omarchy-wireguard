@@ -144,10 +144,11 @@ operation, as `timeout -k 3 <deadline> sh wg-helper.sh <command> args...`:
   deactivating is neither up nor down.
 - An outcome comes only from a query of NetworkManager's state that
   succeeded. When the query that decides fails, nothing is claimed and the
-  toast says the state could not be read. If that happens before the new
-  tunnel goes up, the switch stops and the previous tunnels are brought
-  back; after the new tunnel was taken down, the previous ones stay down,
-  because the new one may still be up.
+  toast says the state could not be read. An answer over 1 MiB (every active
+  connection of any type counts) is a failed query too, never a shorter
+  list. If that happens before the new tunnel goes up, the switch stops and
+  the previous tunnels are brought back; after the new tunnel was taken
+  down, the previous ones stay down, because the new one may still be up.
 - A failed switch takes the new tunnel down and brings back the tunnels that
   were active before it, read from NetworkManager's active connections, and
   checks the result. If the new tunnel is still listed, the previous ones
